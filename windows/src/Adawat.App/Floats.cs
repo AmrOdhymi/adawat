@@ -62,11 +62,14 @@ public sealed class FloatWindow : Window
 {
     private readonly ObservableCollection<string> _files = [];
     private readonly WrapPanel _grid = new() { Margin = new Thickness(8) };
+    private readonly TextBlock _title = UI.Text("Float", 11, FontWeights.Bold, Theme.Muted);
     private readonly TextBlock _count = UI.Text("", 11, FontWeights.SemiBold, Theme.Muted);
     private readonly TextBlock _empty = UI.Text("Drop files here", 12, color: Theme.Muted);
     private readonly HashSet<string> _selected = [];
     private readonly Dictionary<string, ImageSource?> _thumbCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (Border Tile, Border CheckBorder, TextBlock CheckIcon)> _tileElements = new(StringComparer.OrdinalIgnoreCase);
+    private DockPanel? _header;
+    private TextBox? _titleEditor;
     private Point? _pressAt;
     private string? _pressed;
 
@@ -100,12 +103,23 @@ public sealed class FloatWindow : Window
         Left = -10000;
         Top = -10000;
 
-        // Clean Header: Title + Count on Left, single Close button on Right
+        // Clean Header: editable name + count on the left, single Close button on the right
         var header = new DockPanel { Margin = new Thickness(12, 8, 8, 4), LastChildFill = false };
-        var title = UI.Text("Float", 11, FontWeights.Bold, Theme.Muted);
-        DockPanel.SetDock(title, Dock.Left);
-        header.Children.Add(title);
-        _count.Margin = new Thickness(6, 0, 0, 0);
+        _header = header;
+
+        _title.ToolTip = L10n.T("Name this Float");
+        _title.TextTrimming = TextTrimming.CharacterEllipsis;
+        _title.MaxWidth = 150;
+        DockPanel.SetDock(_title, Dock.Left);
+        header.Children.Add(_title);
+
+        var renameBtn = UI.IconButton("\uE70F", BeginRename, "Name this Float", 22);
+        renameBtn.Padding = new Thickness(0);
+        renameBtn.Margin = new Thickness(4, 0, 0, 0);
+        DockPanel.SetDock(renameBtn, Dock.Left);
+        header.Children.Add(renameBtn);
+
+        _count.Margin = new Thickness(7, 0, 0, 0);
         DockPanel.SetDock(_count, Dock.Left);
         header.Children.Add(_count);
 
@@ -127,7 +141,7 @@ header.Children.Add(closeBtn);
 
         header.MouseLeftButtonDown += (_, e) =>
         {
-            if (e.ClickCount == 1 && e.LeftButton == MouseButtonState.Pressed && e.OriginalSource is DependencyObject dep && !IsInsideButton(dep))
+            if (e.ClickCount == 1 && e.LeftButton == MouseButtonState.Pressed && e.OriginalSource is DependencyObject dep && !IsInsideButton(dep) && !IsInsideTextInput(dep))
             {
                 try { DragMove(); } catch { }
             }
@@ -196,6 +210,7 @@ header.Children.Add(closeBtn);
         };
         KeyDown += (_, e) =>
         {
+            if (_titleEditor != null) return;
             if (e.Key == Key.Delete) Remove(Targets());
             if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control)
             {
@@ -300,7 +315,7 @@ header.Children.Add(closeBtn);
                 if (clientPt.Y <= innerTop + 36 && clientPt.X >= innerLeft + grip && clientPt.X <= innerRight - grip)
                 {
                     var hitElement = InputHitTest(clientPt) as DependencyObject;
-                    if (!IsInsideButton(hitElement))
+                    if (!IsInsideButton(hitElement) && !IsInsideTextInput(hitElement))
                     {
                         handled = true;
                         return new IntPtr(HTCAPTION);
@@ -316,6 +331,16 @@ header.Children.Add(closeBtn);
         while (obj != null)
         {
             if (obj is Button) return true;
+            obj = VisualTreeHelper.GetParent(obj);
+        }
+        return false;
+    }
+
+    private static bool IsInsideTextInput(DependencyObject? obj)
+    {
+        while (obj != null)
+        {
+            if (obj is TextBox) return true;
             obj = VisualTreeHelper.GetParent(obj);
         }
         return false;
@@ -586,6 +611,74 @@ header.Children.Add(closeBtn);
         Item("Clear All from Float", () => Remove([.. _files]));
         Item("Delete All from Disk", () => DeleteFromDisk([.. _files]));
         return menu;
+    }
+
+    private void BeginRename()
+    {
+        if (_header is null || _titleEditor is not null) return;
+        var index = _header.Children.IndexOf(_title);
+        if (index < 0) return;
+
+        var editor = new TextBox
+        {
+            Text = _title.Text,
+            FontFamily = Theme.Font,
+            FontSize = 11,
+            Height = 23,
+            Width = 150,
+            Padding = new Thickness(4, 1, 4, 1),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            FlowDirection = FlowDirection.LeftToRight,
+        };
+        _header.Children.RemoveAt(index);
+        _header.Children.Insert(index, editor);
+        DockPanel.SetDock(editor, Dock.Left);
+        _titleEditor = editor;
+
+        editor.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) { e.Handled = true; CommitRename(); }
+            else if (e.Key == Key.Escape) { e.Handled = true; RestoreTitle(); }
+        };
+        editor.LostKeyboardFocus += (_, _) =>
+        {
+            if (ReferenceEquals(_titleEditor, editor)) CommitRename();
+        };
+        editor.Loaded += (_, _) => { editor.Focus(); editor.SelectAll(); };
+        editor.Focus();
+        editor.SelectAll();
+    }
+
+    private void CommitRename()
+    {
+        if (_titleEditor is not { } editor) return;
+        var name = editor.Text.Trim();
+        if (name.Length == 0) name = L10n.T("Float");
+        if (name.Length > 48) name = name[..48];
+
+        _title.Text = name;
+        _title.ToolTip = name;
+        Title = name;
+        RestoreTitle();
+    }
+
+    private void RestoreTitle()
+    {
+        if (_titleEditor is not { } editor) return;
+        // Clear the field first: removing the focused box raises LostKeyboardFocus, which would
+        // otherwise call CommitRename again.
+        _titleEditor = null;
+        if (_header is not null)
+        {
+            var index = _header.Children.IndexOf(editor);
+            if (index >= 0)
+            {
+                _header.Children.RemoveAt(index);
+                _header.Children.Insert(index, _title);
+                DockPanel.SetDock(_title, Dock.Left);
+            }
+        }
+        Focus();
     }
 
     private void UpdateSelectionVisuals()

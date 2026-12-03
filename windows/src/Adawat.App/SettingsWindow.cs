@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -21,7 +22,7 @@ public static class SettingsWindow
         _open.Present();
     }
 
-    public static ToolWindow Make()
+    public static ToolWindow Make(int page = 0)
     {
         var settings = Settings.Current;
         var window = new ToolWindow("Adawat Settings", 820);
@@ -37,6 +38,7 @@ public static class SettingsWindow
             ("Appearance", "\uE790"),
             ("Shortcuts", "\uE765"),
             ("Tools", "\uE90F"),
+            ("Network", "\uE968"),
             ("Results", "\uE8A5"),
             ("Compression", "\uE7C3"),
             ("General", "\uE713"),
@@ -70,8 +72,9 @@ public static class SettingsWindow
                 0 => Appearance(),
                 1 => Shortcuts(),
                 2 => Tools(),
-                3 => Results(),
-                4 => Compression(),
+                3 => Network(),
+                4 => Results(),
+                5 => Compression(),
                 _ => General(),
             };
             host.ScrollToTop();
@@ -197,6 +200,22 @@ public static class SettingsWindow
             return stack;
         }
 
+        StackPanel Network()
+        {
+            var stack = new StackPanel();
+            Section(stack, "Adapter");
+            stack.Children.Add(UI.Row("Monitor", UI.Picker(NetworkMonitor.AdapterChoices(), settings.NetworkAdapterId, v => { settings.NetworkAdapterId = v; Save(); })));
+            stack.Children.Add(UI.Caption("Automatic follows the connection Windows is using right now. Pick a specific adapter to keep its totals in view even when another connection is active.").Pad(0, 8));
+
+            Section(stack, "History");
+            stack.Children.Add(UI.Caption($"Adawat records upload and download totals while it is running. History starts {NetworkMonitor.TrackingSince.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}; usage before that date cannot be recovered."));
+            var open = UI.Button("Open Network Usage\u2026", NetworkWindow.Present);
+            open.Margin = new Thickness(0, 12, 0, 0);
+            open.HorizontalAlignment = HorizontalAlignment.Left;
+            stack.Children.Add(open);
+            return stack;
+        }
+
         StackPanel Results()
         {
             var stack = new StackPanel();
@@ -257,6 +276,7 @@ public static class SettingsWindow
                 settings.OutputLocation = defaults.OutputLocation; settings.ShowResultsInFloat = defaults.ShowResultsInFloat; settings.PlaySounds = defaults.PlaySounds;
                 settings.ConfirmClipboardDelete = defaults.ConfirmClipboardDelete; settings.ConfirmNoteDelete = defaults.ConfirmNoteDelete;
                 settings.ClipboardTextLimit = defaults.ClipboardTextLimit; settings.ClipboardImageLimit = defaults.ClipboardImageLimit;
+                settings.NetworkAdapterId = defaults.NetworkAdapterId;
                 settings.CompressPreset = defaults.CompressPreset; settings.VideoQuality = defaults.VideoQuality;
                 Theme.Apply(settings.Theme, settings.ThemeMode);
                 UI.InstallThemeResources();
@@ -282,7 +302,7 @@ public static class SettingsWindow
         }
 
         BuildNav();
-        Show(0);
+        Show(page);
         PaintNav();
         BuildFooter();
         window.Body = root;

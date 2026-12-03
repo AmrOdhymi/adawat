@@ -50,8 +50,7 @@ public sealed class Tray : IDisposable
     {
         var menu = UI.Menu();
         MenuItem Item(string title, Action action, string? icon = null) => UI.MenuEntry(title, action, icon);
-        var hint = UI.MenuEntry("Adawat — drag files, then press a modifier key", enabled: false);
-        menu.Items.Add(hint);
+        menu.Items.Add(Item("Network Usage…", NetworkWindow.Present, "\uE968"));
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("New Float", () => Floats.Create([]), ""));
         var closeFloats = Item("Close All Floats", Floats.CloseAll, "");

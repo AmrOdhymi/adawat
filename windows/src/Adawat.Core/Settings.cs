@@ -40,6 +40,9 @@ public sealed class Settings
     public int QuickToolsVersion { get; set; }
     public string OcrLanguage { get; set; } = "auto";
 
+    /// <summary>Interface GUID whose traffic is shown. Empty means follow the active connection.</summary>
+    public string NetworkAdapterId { get; set; } = "";
+
     public bool IsQuickToolEnabled(string id) => EnabledQuickTools == null || EnabledQuickTools.Contains(id);
 
     public void SetQuickToolEnabled(string id, bool enabled)

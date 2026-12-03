@@ -181,10 +181,22 @@ public static class UI
     /// </summary>
     public static ContextMenu Menu()
     {
-        var menu = new ContextMenu { FlowDirection = Theme.Direction };
+        // A fixed minimum width keeps short labels from looking cramped, and the height cap lets the
+        // template's ScrollViewer scroll menus that are taller than the screen instead of clipping
+        // their last items (the tray/Float menus can reach the bottom edge).
+        var maxWidth = Math.Max(240, SystemParameters.VirtualScreenWidth - 32);
+        var maxHeight = Math.Max(200, SystemParameters.VirtualScreenHeight - 48);
+        var menu = new ContextMenu
+        {
+            FlowDirection = Theme.Direction,
+            StaysOpen = false,
+            MinWidth = Math.Min(220, maxWidth),
+            MaxWidth = maxWidth,
+            MaxHeight = maxHeight,
+        };
         menu.SetResourceReference(Control.ForegroundProperty, "Theme.Ink");
         menu.SetResourceReference(Control.FontFamilyProperty, "Theme.Font");
-        menu.FontSize = 12.5;
+        menu.FontSize = 13;
         return menu;
     }
 
@@ -553,14 +565,20 @@ public static class UI
         border.Radius("Theme.RadiusMedium");
         border.SetValue(Border.PaddingProperty, new Thickness(4));
         var presenter = new FrameworkElementFactory(typeof(ItemsPresenter));
-        border.AppendChild(presenter);
+        var scroll = new FrameworkElementFactory(typeof(ScrollViewer));
+        scroll.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
+        scroll.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
+        scroll.SetValue(ScrollViewer.CanContentScrollProperty, false);
+        scroll.SetValue(UIElement.FocusableProperty, false);
+        scroll.AppendChild(presenter);
+        border.AppendChild(scroll);
         template.VisualTree = border;
 
         var style = new Style(typeof(ContextMenu));
         style.Setters.Add(new Setter(Control.TemplateProperty, template));
         style.Setters.Add(new Setter(Control.ForegroundProperty, Res("Theme.Ink")));
         style.Setters.Add(new Setter(Control.FontFamilyProperty, Res("Theme.Font")));
-        style.Setters.Add(new Setter(Control.FontSizeProperty, 12.5));
+        style.Setters.Add(new Setter(Control.FontSizeProperty, 13.0));
         style.Setters.Add(new Setter(ContextMenu.HasDropShadowProperty, false));
         return style;
     }
@@ -571,12 +589,13 @@ public static class UI
         var border = new FrameworkElementFactory(typeof(Border), "Back");
         border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
         border.Radius("Theme.RadiusSmall");
-        border.SetValue(Border.PaddingProperty, new Thickness(8, 4, 8, 4));
+        border.SetValue(Border.PaddingProperty, new Thickness(10, 6, 10, 6));
         var panel = new FrameworkElementFactory(typeof(StackPanel));
         panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
         var icon = new FrameworkElementFactory(typeof(ContentPresenter), "Icon");
         icon.SetValue(ContentPresenter.ContentProperty, new TemplateBindingExtension(MenuItem.IconProperty));
-        icon.SetValue(FrameworkElement.WidthProperty, 18.0);
+        icon.SetValue(FrameworkElement.WidthProperty, 20.0);
+        icon.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 7, 0));
         icon.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         var header = new FrameworkElementFactory(typeof(ContentPresenter), "Header");
         header.SetValue(ContentPresenter.ContentProperty, new TemplateBindingExtension(MenuItem.HeaderProperty));
@@ -600,7 +619,7 @@ public static class UI
         style.Setters.Add(new Setter(Control.TemplateProperty, template));
         style.Setters.Add(new Setter(Control.ForegroundProperty, Res("Theme.Ink")));
         style.Setters.Add(new Setter(Control.FontFamilyProperty, Res("Theme.Font")));
-        style.Setters.Add(new Setter(Control.FontSizeProperty, 12.5));
+        style.Setters.Add(new Setter(Control.FontSizeProperty, 13.0));
         style.Setters.Add(new Setter(Control.CursorProperty, Cursors.Hand));
         return style;
     }

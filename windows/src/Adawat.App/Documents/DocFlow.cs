@@ -20,6 +20,146 @@ internal static class DocFlow
     public static FlowDocument FromDoc(D.Doc doc, string? baseDir = null, Action<string>? open = null, double size = 13)
         => FromDocAsync(doc, baseDir, open, size).GetAwaiter().GetResult();
 
+    private const int BlocksPerChunk = 5;
+    private const int MaxChunkChars = 5000;
+
+    /// <summary>
+    /// Splits a loaded document into slices that are rendered independently, so a Word, EPUB or HTML
+    /// file with thousands of paragraphs is never laid out in one UI-thread pass.
+    /// </summary>
+    internal static List<FlowChunk> Chunk(D.Doc doc, string? baseDir, Action<string>? open, double size = 13)
+    {
+        var rightToLeft = D.Bidi.IsRightToLeft(doc.PlainText);
+        var chunks = new List<FlowChunk>();
+        var group = new List<D.Block>();
+        var chars = 0;
+
+        void Flush()
+        {
+            if (group.Count == 0) return;
+            var blocks = group.ToArray();
+            chunks.Add(new FlowChunk
+            {
+                Text = string.Join("\n\n", blocks.Select(block => block.Text)),
+                Build = () => BuildBlocks(blocks, baseDir, open, size, rightToLeft),
+            });
+            group.Clear();
+            chars = 0;
+        }
+
+        foreach (var block in doc.Blocks)
+        {
+            var length = block.Text.Length;
+
+            if (block is not D.ListItem && length > MaxChunkChars)
+            {
+                Flush();
+                AddOversized(chunks, block, baseDir, open, size, rightToLeft);
+                continue;
+            }
+
+            // A list reads as one list; only break it when it has grown past a whole slice.
+            var keepList = block is D.ListItem && group.Count > 0 && group[^1] is D.ListItem;
+            if (group.Count > 0 && !keepList && (group.Count >= BlocksPerChunk || chars + length > MaxChunkChars)) Flush();
+
+            group.Add(block);
+            chars += length;
+        }
+        Flush();
+
+        if (chunks.Count == 0)
+            chunks.Add(new FlowChunk
+            {
+                Text = "",
+                Build = () =>
+                {
+                    var document = FlowKit.NewDocument(false);
+                    document.Blocks.Add(FlowKit.Note("Nothing to show."));
+                    return document;
+                },
+            });
+
+        return chunks;
+    }
+
+    private static void AddOversized(List<FlowChunk> chunks, D.Block block, string? baseDir, Action<string>? open, double size, bool rightToLeft)
+    {
+        if (block is D.CodeBlock code)
+        {
+            var lines = code.Code.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            var piece = new List<string>();
+            var chars = 0;
+            void FlushCode()
+            {
+                if (piece.Count == 0) return;
+                var text = string.Join("\n", piece);
+                chunks.Add(new FlowChunk
+                {
+                    Text = text,
+                    Build = () =>
+                    {
+                        var document = FlowKit.NewDocument(false);
+                        document.Blocks.Add(FlowKit.CodeBlock(text, null, size));
+                        return document;
+                    },
+                });
+                piece.Clear();
+                chars = 0;
+            }
+
+            foreach (var line in lines)
+            {
+                if (piece.Count > 0 && (piece.Count >= 120 || chars + line.Length > MaxChunkChars)) FlushCode();
+                piece.Add(line);
+                chars += line.Length + 1;
+            }
+            FlushCode();
+            return;
+        }
+
+        var paragraphs = MarkdownFlow.SplitParagraphs(block.Text);
+        var group = new List<string>();
+        var total = 0;
+        void FlushPlain()
+        {
+            if (group.Count == 0) return;
+            var pieces = group.ToArray();
+            chunks.Add(new FlowChunk
+            {
+                Text = string.Join("\n\n", pieces),
+                Build = () => MarkdownFlow.BuildPlain(pieces, size, [], rightToLeft),
+            });
+            group.Clear();
+            total = 0;
+        }
+
+        foreach (var paragraph in paragraphs)
+        {
+            if (group.Count > 0 && (group.Count >= BlocksPerChunk || total + paragraph.Length > MaxChunkChars)) FlushPlain();
+            group.Add(paragraph);
+            total += paragraph.Length;
+        }
+        FlushPlain();
+    }
+
+    internal static FlowDocument BuildBlocks(IReadOnlyList<D.Block> blocks, string? baseDir, Action<string>? open, double size, bool rightToLeft)
+    {
+        var document = FlowKit.NewDocument(rightToLeft, size);
+        var context = new Context { BaseDir = baseDir, Size = size, Open = open, RightToLeft = rightToLeft };
+        var source = new D.Doc();
+        foreach (var block in blocks) source.Blocks.Add(block);
+
+        var index = 0;
+        while (index < source.Blocks.Count)
+        {
+            if (source.Blocks[index] is D.ListItem) AddList(document.Blocks, source, ref index, context);
+            else { AddBlock(document.Blocks, source.Blocks[index], context); index++; }
+        }
+
+        if (document.Blocks.Count == 0) document.Blocks.Add(FlowKit.Note("Nothing to show."));
+        return document;
+    }
+
     public static async Task<FlowDocument> FromDocAsync(D.Doc doc, string? baseDir = null, Action<string>? open = null, double size = 13, bool yieldForUi = false, int initialBlocks = 0, Action<FlowDocument>? onFirstBatch = null)
     {
         var rightToLeft = D.Bidi.IsRightToLeft(doc.PlainText);

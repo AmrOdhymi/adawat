@@ -116,7 +116,6 @@ public static class DocumentViewer
             TextTrimming = TextTrimming.CharacterEllipsis,
             Margin = new Thickness(0, 0, 6, 0),
         };
-        private TextRange? _flowFindRange;
         private FrameworkElement _emptyView;
         private readonly Button _tabOpenButton;
         private readonly Button _findButton;
@@ -443,12 +442,11 @@ public static class DocumentViewer
                 return;
             }
 
-            if (_active.View is FlowDocumentScrollViewer)
+            if (_active.View is FlowChunksView)
                 Leading(UI.Button(IsActiveRightToLeft ? "LTR" : "RTL", ToggleDirection, primary: false));
         }
 
-        private bool IsActiveRightToLeft =>
-            _active?.View is FlowDocumentScrollViewer { Document: { } document } && document.FlowDirection == FlowDirection.RightToLeft;
+        private bool IsActiveRightToLeft => _active?.View is FlowChunksView { RightToLeft: true };
 
         private void ZoomBy(double delta)
         {
@@ -460,10 +458,10 @@ public static class DocumentViewer
                 return;
             }
 
-            if (_active.View is FlowDocumentScrollViewer viewer)
+            if (_active.View is FlowChunksView view)
             {
-                viewer.Zoom = Math.Clamp(viewer.Zoom + delta, viewer.MinZoom, viewer.MaxZoom);
-                _active.Zoom = viewer.Zoom;
+                view.Zoom = Math.Clamp(view.Zoom + delta, view.MinZoom, view.MaxZoom);
+                _active.Zoom = view.Zoom;
             }
             else
             {
@@ -569,98 +567,13 @@ public static class DocumentViewer
 
         private void FindInFlow(string query, bool forward)
         {
-            if (_active?.View is not FlowDocumentScrollViewer viewer) return;
-            if (viewer.Document is not { } document) return;
-
-            var content = new TextRange(document.ContentStart, document.ContentEnd).Text;
-            if (string.IsNullOrEmpty(content))
-            {
-                _findStatus.Text = L10n.T("No matches");
-                return;
-            }
-
-            var compare = StringComparison.OrdinalIgnoreCase;
-            var start = CurrentFlowOffset(viewer, document, forward);
-            int at = -1;
-            if (forward)
-            {
-                at = content.IndexOf(query, Math.Clamp(start, 0, content.Length), compare);
-                if (at < 0 && start > 0) at = content.IndexOf(query, 0, compare);
-            }
-            else
-            {
-                var from = Math.Clamp(start - 1, 0, Math.Max(0, content.Length - 1));
-                if (content.Length > 0) at = content.LastIndexOf(query, from, compare);
-                if (at < 0 && start < content.Length) at = content.LastIndexOf(query, content.Length - 1, compare);
-            }
-
-            if (at < 0)
-            {
-                _findStatus.Text = L10n.T("No matches");
-                return;
-            }
-
-            var pointer = GetTextPointerAtOffset(document.ContentStart, at);
-            var end = GetTextPointerAtOffset(pointer ?? document.ContentStart, query.Length);
-            if (pointer == null || end == null)
-            {
-                _findStatus.Text = L10n.T("No matches");
-                return;
-            }
-
-            var range = new TextRange(pointer, end);
-            range.ApplyPropertyValue(TextElement.BackgroundProperty, Theme.AccentSoft);
-            viewer.Focus();
-            range.Select(pointer, end);
-            pointer.Paragraph?.BringIntoView();
-            _flowFindRange = range;
-            _findStatus.Text = L10n.T("Match");
+            if (_active?.View is not FlowChunksView view) return;
+            _findStatus.Text = view.Find(query, forward) ? L10n.T("Match") : L10n.T("No matches");
         }
 
         private void ClearFlowFind()
         {
-            if (_flowFindRange == null) return;
-            try
-            {
-                _flowFindRange.ApplyPropertyValue(TextElement.BackgroundProperty, Brushes.Transparent);
-            }
-            catch { }
-            _flowFindRange = null;
-        }
-
-        private static int CurrentFlowOffset(FlowDocumentScrollViewer viewer, FlowDocument document, bool forward)
-        {
-            var selection = viewer.Selection;
-            if (selection != null && !selection.IsEmpty)
-            {
-                var p = forward ? selection.End : selection.Start;
-                return Math.Max(0, new TextRange(document.ContentStart, p).Text.Length);
-            }
-            return 0;
-        }
-
-        private static TextPointer? GetTextPointerAtOffset(TextPointer start, int offset)
-        {
-            var navigator = start;
-            var remaining = Math.Max(0, offset);
-            while (navigator != null)
-            {
-                if (navigator.GetPointerContext(LogicalDirection.Forward) == TextPointerContext.Text)
-                {
-                    var text = navigator.GetTextInRun(LogicalDirection.Forward);
-                    if (remaining <= text.Length)
-                        return navigator.GetPositionAtOffset(remaining, LogicalDirection.Forward);
-                    remaining -= text.Length;
-                    navigator = navigator.GetPositionAtOffset(text.Length, LogicalDirection.Forward);
-                }
-                else
-                {
-                    var next = navigator.GetNextContextPosition(LogicalDirection.Forward);
-                    if (next == null) break;
-                    navigator = next;
-                }
-            }
-            return navigator;
+            if (_active?.View is FlowChunksView view) view.ClearFind();
         }
 
         private void OnFindKeyDown(object sender, KeyEventArgs e)
@@ -694,10 +607,7 @@ public static class DocumentViewer
 
         private void ToggleDirection()
         {
-            if (_active?.View is FlowDocumentScrollViewer { Document: { } document })
-                document.FlowDirection = document.FlowDirection == FlowDirection.RightToLeft
-                    ? FlowDirection.LeftToRight
-                    : FlowDirection.RightToLeft;
+            if (_active?.View is FlowChunksView view) view.ToggleDirection();
             BuildLeading();
         }
 
@@ -781,18 +691,16 @@ public static class DocumentViewer
             string text;
             try
             {
-                // Give the loading UI a frame, then yield periodically during heavy FlowDocument build.
+                // Give the loading UI a frame before parsing starts.
                 await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded);
-                (view, text) = await RenderAsync(tab, token, tab.Zoom);
+                (view, text) = await RenderAsync(tab, tab.Zoom);
             }
             catch (Exception ex)
             {
                 Log.Write($"Document viewer error ({tab.Path}): {ex}");
                 if (token != _token || token != tab.BuildToken || WindowLifecycle.IsClosingOrClosed(this)) return;
-                view = MakeFlowView(ErrorFlow(ex.Message), tab.Zoom);
+                view = SingleFlow(ErrorFlow(ex.Message), tab.Zoom);
                 text = "";
-                tab.FullyLoaded = true;
-                tab.LoadCompletion?.TrySetResult(true);
             }
 
             if (token != _token || token != tab.BuildToken || WindowLifecycle.IsClosingOrClosed(this))
@@ -802,8 +710,7 @@ public static class DocumentViewer
             }
 
             tab.Text = text;
-            // If the first batch was already shown, keep that view instance to avoid a visual jump.
-            if (tab.View == null) tab.View = view;
+            tab.View = view;
             tab.FullyLoaded = true;
             tab.LoadCompletion?.TrySetResult(true);
 
@@ -827,13 +734,13 @@ public static class DocumentViewer
                         tab.Scroll = pdf.Scroller.VerticalOffset / pdf.Scroller.ScrollableHeight;
                 };
             }
-            else if (view is FlowDocumentScrollViewer flow)
+            else if (view is FlowChunksView chunks)
             {
-                tab.FindScroller = () => Scroller(flow);
-                flow.Loaded += (_, _) =>
+                tab.FindScroller = chunks.Scroller;
+                chunks.Loaded += (_, _) =>
                 {
-                    if (tab.View != flow) return;
-                    if (Scroller(flow) is not { } scroller) return;
+                    if (tab.View != chunks) return;
+                    if (chunks.Scroller() is not { } scroller) return;
                     scroller.ScrollChanged += (_, _) =>
                     {
                         if (_active != tab) return;
@@ -856,52 +763,14 @@ public static class DocumentViewer
             }
         }
 
-        private static FlowDocumentScrollViewer MakeFlowView(FlowDocument flow, double zoom)
-        {
-            var viewer = new FlowDocumentScrollViewer
-            {
-                Document = flow,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                IsToolBarVisible = false,
-                Background = Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(0),
-                MinZoom = 60,
-                MaxZoom = 250,
-                ZoomIncrement = 10,
-                Zoom = Math.Clamp(zoom, 60, 250),
-                IsSelectionEnabled = true,
-            };
-            TextOptions.SetTextFormattingMode(viewer, TextFormattingMode.Display);
-            viewer.PreviewMouseWheel += (_, e) =>
-            {
-                if (Scroller(viewer) is not { } scroller) return;
-                scroller.ScrollToVerticalOffset(scroller.VerticalOffset - e.Delta * 0.8);
-                e.Handled = true;
-            };
-            return viewer;
-        }
+        private static FlowChunksView SingleFlow(FlowDocument flow, double zoom) =>
+            new([new FlowChunk { Text = "", Build = () => flow }], zoom);
 
-        private async Task<(FrameworkElement View, string Text)> RenderAsync(Tab tab, int token, double zoom)
+        private async Task<(FrameworkElement View, string Text)> RenderAsync(Tab tab, double zoom)
         {
             var path = tab.Path;
             var extension = FileKinds.Ext(path);
             var folder = Path.GetDirectoryName(path);
-            const int initialBlocks = 40;
-
-            void ShowFirst(FlowDocument flow)
-            {
-                Dispatcher.InvokeAsync(() =>
-                {
-                    if (token != _token || token != tab.BuildToken || WindowLifecycle.IsClosingOrClosed(this)) return;
-                    if (_active != tab || tab.View != null) return;
-                    var view = MakeFlowView(flow, zoom);
-                    tab.View = view;
-                    tab.FindScroller = () => Scroller(view);
-                    ShowView(tab);
-                }, DispatcherPriority.Loaded);
-            }
 
             if (extension == "pdf")
             {
@@ -912,33 +781,29 @@ public static class DocumentViewer
                 }
                 catch (Exception ex) when (IsProtected(ex))
                 {
-                    return (MakeFlowView(ProtectedFlow(), zoom), "");
+                    return (SingleFlow(ProtectedFlow(), zoom), "");
                 }
             }
 
             if (extension is "md" or "markdown" or "txt")
             {
                 var text = await Task.Run(() => Adawat.Core.Documents.DocumentOps.ReadText(path)).ConfigureAwait(true);
-                var flow = MarkdownFlow.LooksLikeMarkdown(text)
-                    ? await MarkdownFlow.FromMarkdownAsync(text, folder, OpenTarget, 13, yieldForUi: true, initialBlocks, ShowFirst).ConfigureAwait(true)
-                    : await MarkdownFlow.FromPlainAsync(text, folder, 13, yieldForUi: true, initialBlocks, ShowFirst).ConfigureAwait(true);
-                return (MakeFlowView(flow, zoom), text);
+                var chunks = await Task.Run(() => MarkdownFlow.Chunk(text, folder, OpenTarget)).ConfigureAwait(true);
+                return (new FlowChunksView(chunks, zoom), text);
             }
 
             if (extension is "tex" or "latex")
             {
                 var source = await Task.Run(() => Adawat.Core.Documents.DocumentOps.ReadText(path)).ConfigureAwait(true);
-                var flow = TexFlow.FromLatex(source, folder, OpenTarget);
-                var plain = new TextRange(flow.ContentStart, flow.ContentEnd).Text;
-                await Dispatcher.Yield(DispatcherPriority.Background);
-                ShowFirst(flow);
-                return (MakeFlowView(flow, zoom), plain);
+                var chunk = new FlowChunk { Text = source, Build = () => TexFlow.FromLatex(source, folder, OpenTarget) };
+                return (new FlowChunksView([chunk], zoom), source);
             }
 
             var document = await Adawat.Core.Documents.DocumentOps.Load(path).ConfigureAwait(true);
-            var flowDoc = await DocFlow.FromDocAsync(document, folder, OpenTarget, 13, yieldForUi: true, initialBlocks, ShowFirst).ConfigureAwait(true);
-            return (MakeFlowView(flowDoc, zoom), document.PlainText);
+            var docChunks = await Task.Run(() => DocFlow.Chunk(document, folder, OpenTarget)).ConfigureAwait(true);
+            return (new FlowChunksView(docChunks, zoom), document.PlainText);
         }
+
 
         private static FlowDocument ErrorFlow(string message)
         {
@@ -1000,12 +865,6 @@ public static class DocumentViewer
         {
             if (tab?.FindScroller?.Invoke() is not { } scroller) return;
             if (scroller.ScrollableHeight > 0) tab.Scroll = scroller.VerticalOffset / scroller.ScrollableHeight;
-        }
-
-        private static ScrollViewer? Scroller(FlowDocumentScrollViewer viewer)
-        {
-            viewer.ApplyTemplate();
-            return viewer.Template?.FindName("PART_ContentHost", viewer) as ScrollViewer;
         }
 
         private void TrimViews()
@@ -1320,8 +1179,7 @@ public static class DocumentViewer
 
             foreach (var tab in _tabs)
             {
-                if (tab.View is FlowDocumentScrollViewer { Document: { } document })
-                    document.FontFamily = Theme.Font;
+                if (tab.View is FlowChunksView view) view.RefreshTheme();
             }
 
             if (_active == null)

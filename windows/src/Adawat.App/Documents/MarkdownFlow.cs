@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -30,6 +31,233 @@ namespace Adawat.App.Documents;
 internal static class MarkdownFlow
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder().UseAdvancedExtensions().Build();
+
+    private const int BlocksPerChunk = 5;
+    private const int MaxChunkChars = 5000;
+    private const int MaxParagraphChars = 2500;
+
+    /// <summary>
+    /// Splits a Markdown text into independently built slices of a few thousand characters. Parsing
+    /// and math protection still run once over the whole text; only the WPF document objects are
+    /// created lazily, per slice, so a long file never has to be laid out in one pass.
+    /// </summary>
+    internal static List<FlowChunk> Chunk(string markdown, string? baseDir, Action<string>? open, double size = 13)
+    {
+        var rightToLeft = Adawat.Core.Documents.Bidi.IsRightToLeft(markdown);
+        var math = new List<MathText.Piece>();
+        var prepared = MathText.Protect(markdown, math);
+        var chunks = new List<FlowChunk>();
+
+        if (!LooksLikeMarkdown(markdown))
+        {
+            AddPlain(chunks, prepared, size, math, rightToLeft);
+            return chunks;
+        }
+
+        var parsed = Markdown.Parse(prepared, Pipeline);
+        var group = new List<Markdig.Syntax.Block>();
+        var chars = 0;
+
+        void Flush()
+        {
+            if (group.Count == 0) return;
+            var blocks = group.ToArray();
+            var text = string.Join("\n", blocks.Select(block => Slice(prepared, block)));
+            chunks.Add(new FlowChunk
+            {
+                Text = text,
+                Build = () => BuildBlocks(blocks, math, baseDir, open, size, rightToLeft),
+            });
+            group.Clear();
+            chars = 0;
+        }
+
+        foreach (var block in parsed)
+        {
+            var length = Math.Max(1, block.Span.End - block.Span.Start + 1);
+            if (length > MaxChunkChars)
+            {
+                Flush();
+                AddOversized(chunks, block, prepared, math, baseDir, open, size, rightToLeft);
+                continue;
+            }
+
+            if (group.Count > 0 && (group.Count >= BlocksPerChunk || chars + length > MaxChunkChars)) Flush();
+            group.Add(block);
+            chars += length;
+        }
+        Flush();
+
+        if (chunks.Count == 0)
+            chunks.Add(NothingToShow());
+        return chunks;
+    }
+
+    private static FlowChunk NothingToShow() => new()
+    {
+        Text = "",
+        Build = () =>
+        {
+            var document = FlowKit.NewDocument(false);
+            document.Blocks.Add(FlowKit.Note("Nothing to show."));
+            return document;
+        },
+    };
+
+    private static string Slice(string source, Markdig.Syntax.Block block)
+    {
+        var start = Math.Clamp(block.Span.Start, 0, source.Length);
+        // Markdig's End is the index of the last character, not one past it.
+        var end = Math.Clamp(block.Span.End + 1, start, source.Length);
+        return source[start..end];
+    }
+
+    private static void AddOversized(List<FlowChunk> chunks, Markdig.Syntax.Block block, string prepared, List<MathText.Piece> math, string? baseDir, Action<string>? open, double size, bool rightToLeft)
+    {
+        if (block is FencedCodeBlock fenced)
+        {
+            AddCode(chunks, fenced.Lines.ToString(), fenced.Info, size);
+            return;
+        }
+        if (block is CodeBlock code)
+        {
+            AddCode(chunks, code.Lines.ToString(), null, size);
+            return;
+        }
+        AddPlain(chunks, Slice(prepared, block), size, math, rightToLeft);
+    }
+
+    private static void AddCode(List<FlowChunk> chunks, string code, string? language, double size)
+    {
+        var lines = code.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        var piece = new List<string>();
+        var chars = 0;
+        void Flush()
+        {
+            if (piece.Count == 0) return;
+            var text = string.Join("\n", piece);
+            chunks.Add(new FlowChunk
+            {
+                Text = text,
+                Build = () =>
+                {
+                    var document = FlowKit.NewDocument(false);
+                    document.Blocks.Add(FlowKit.CodeBlock(text, language, size));
+                    return document;
+                },
+            });
+            piece.Clear();
+            chars = 0;
+        }
+
+        foreach (var line in lines)
+        {
+            if (piece.Count > 0 && (piece.Count >= 120 || chars + line.Length > MaxChunkChars)) Flush();
+            piece.Add(line);
+            chars += line.Length + 1;
+        }
+        Flush();
+    }
+
+    /// <summary>Plain text (or an oversized Markdown block) split at paragraph and line boundaries.</summary>
+    private static void AddPlain(List<FlowChunk> chunks, string text, double size, List<MathText.Piece> math, bool rightToLeft)
+    {
+        var paragraphs = SplitParagraphs(text);
+        var group = new List<string>();
+        var chars = 0;
+        void Flush()
+        {
+            if (group.Count == 0) return;
+            var pieces = group.ToArray();
+            chunks.Add(new FlowChunk
+            {
+                Text = string.Join("\n\n", pieces),
+                Build = () => BuildPlain(pieces, size, math, rightToLeft),
+            });
+            group.Clear();
+            chars = 0;
+        }
+
+        foreach (var paragraph in paragraphs)
+        {
+            if (group.Count > 0 && (group.Count >= BlocksPerChunk || chars + paragraph.Length > MaxChunkChars)) Flush();
+            group.Add(paragraph);
+            chars += paragraph.Length;
+        }
+        Flush();
+    }
+
+    /// <summary>Paragraph strings no longer than <see cref="MaxParagraphChars"/>; blank lines split them.</summary>
+    internal static List<string> SplitParagraphs(string text)
+    {
+        var result = new List<string>();
+        var current = new StringBuilder(MaxParagraphChars);
+        var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
+
+        void Flush()
+        {
+            if (current.Length == 0) return;
+            result.Add(current.ToString());
+            current.Clear();
+        }
+
+        foreach (var line in normalized.Split('\n'))
+        {
+            if (IsBlank(line)) { Flush(); continue; }
+
+            if (line.Length <= MaxParagraphChars)
+            {
+                if (current.Length > 0 && current.Length + 1 + line.Length > MaxParagraphChars) Flush();
+                if (current.Length > 0) current.Append('\n');
+                current.Append(line);
+                if (current.Length >= MaxParagraphChars) Flush();
+                continue;
+            }
+
+            // A single line longer than a slice: flush what came before and cut the line itself.
+            Flush();
+            for (var pos = 0; pos < line.Length; pos += MaxParagraphChars)
+                result.Add(line.Substring(pos, Math.Min(MaxParagraphChars, line.Length - pos)));
+        }
+        Flush();
+        if (result.Count == 0) result.Add("Nothing to show.");
+        return result;
+    }
+
+    private static bool IsBlank(string line)
+    {
+        foreach (var c in line)
+            if (!char.IsWhiteSpace(c)) return false;
+        return true;
+    }
+
+    internal static FlowDocument BuildPlain(IReadOnlyList<string> paragraphs, double size, List<MathText.Piece> math, bool rightToLeft)
+    {
+        var document = FlowKit.NewDocument(rightToLeft, size);
+        foreach (var piece in paragraphs)
+        {
+            var paragraph = new Paragraph { Margin = new Thickness(0, 0, 0, 9), LineHeight = size * 1.6 };
+            var lines = piece.Split('\n');
+            for (var line = 0; line < lines.Length; line++)
+            {
+                if (line > 0) paragraph.Inlines.Add(new LineBreak());
+                MathText.AppendLiteral(paragraph.Inlines, lines[line].Replace("\t", "    "), size, math);
+            }
+            document.Blocks.Add(paragraph);
+        }
+        if (document.Blocks.Count == 0) document.Blocks.Add(FlowKit.Note("Nothing to show."));
+        return document;
+    }
+
+    internal static FlowDocument BuildBlocks(IReadOnlyList<Markdig.Syntax.Block> blocks, List<MathText.Piece> math, string? baseDir, Action<string>? open, double size, bool rightToLeft)
+    {
+        var document = FlowKit.NewDocument(rightToLeft, size);
+        var context = new Context { Document = document, Math = math, BaseDir = baseDir, Size = size, Open = open, RightToLeft = rightToLeft };
+        foreach (var block in blocks) AddBlock(document.Blocks, block, context);
+        if (document.Blocks.Count == 0) document.Blocks.Add(FlowKit.Note("Nothing to show."));
+        return document;
+    }
+
 
     public static FlowDocument FromMarkdown(string markdown, string? baseDir = null, Action<string>? open = null, double size = 13)
         => FromMarkdownAsync(markdown, baseDir, open, size).GetAwaiter().GetResult();

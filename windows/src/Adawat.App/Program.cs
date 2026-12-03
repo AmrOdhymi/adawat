@@ -49,6 +49,7 @@ public sealed class AdawatApp : Application
         Log.Write($"started {typeof(AdawatApp).Assembly.GetName().Version} on {Environment.OSVersion}");
         Theme.ApplyFromSettings();
         UI.InstallThemeResources();
+        NetworkMonitor.Start();
         _wheel = new WheelWindow();
         _drags.IsWheelActive = () => _wheel?.IsWheelShown == true;
         _drags.KeyDuringDrag += (key, point) =>
@@ -86,6 +87,7 @@ public sealed class AdawatApp : Application
     protected override void OnExit(ExitEventArgs e)
     {
         GlobalHotkeys.Stop();
+        NetworkMonitor.Stop();
         _drags.Dispose();
         _tray?.Dispose();
         base.OnExit(e);

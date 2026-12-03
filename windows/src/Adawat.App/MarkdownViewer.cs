@@ -88,7 +88,7 @@ public static class MarkdownViewer
 
     private sealed class PreviewWindow : ToolWindow
     {
-        private readonly FlowDocumentScrollViewer _viewer;
+        private readonly FlowChunksView _viewer;
         private readonly ProgressBar _loading;
         private readonly TextBlock _zoom;
         private readonly Border _findBar;
@@ -96,7 +96,7 @@ public static class MarkdownViewer
         private readonly TextBlock _findStatus;
         private readonly string _heading;
         private string _source = "";
-        private TextRange? _findRange;
+        private bool _started;
         private bool _fullyLoaded;
 
         public PreviewWindow(string heading, string text, Window? owner) : base($"Preview: {heading}", 880)
@@ -119,27 +119,7 @@ public static class MarkdownViewer
                 UseAeroCaptionButtons = false,
             });
 
-            _viewer = new FlowDocumentScrollViewer
-            {
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                IsToolBarVisible = false,
-                Background = Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(0),
-                MinZoom = 60,
-                MaxZoom = 250,
-                ZoomIncrement = 10,
-                Zoom = 100,
-                IsSelectionEnabled = true,
-            };
-            TextOptions.SetTextFormattingMode(_viewer, TextFormattingMode.Display);
-            _viewer.PreviewMouseWheel += (_, e) =>
-            {
-                if (Scroller() is not { } scroller) return;
-                scroller.ScrollToVerticalOffset(scroller.VerticalOffset - e.Delta * 0.8);
-                e.Handled = true;
-            };
+            _viewer = new FlowChunksView([], 100);
             _viewer.PreviewKeyDown += OnViewerKeyDown;
             PreviewKeyDown += OnViewerKeyDown;
 
@@ -245,8 +225,8 @@ public static class MarkdownViewer
             _source = text;
             Loaded += async (_, _) =>
             {
-                if (_viewer.Document != null) return;
-                ScrollToTop();
+                if (_started) return;
+                _started = true;
                 await ShowTextAsync(text);
             };
         }
@@ -254,7 +234,7 @@ public static class MarkdownViewer
         private void BuildLeading()
         {
             ClearLeading();
-            var rightToLeft = _viewer.Document?.FlowDirection == FlowDirection.RightToLeft;
+            var rightToLeft = _viewer.RightToLeft;
             Leading(
                 UI.Button("-", () => ZoomBy(-10), primary: false),
                 _zoom,
@@ -270,12 +250,7 @@ public static class MarkdownViewer
 
         private void ToggleDirection()
         {
-            if (_viewer.Document is { } document)
-            {
-                document.FlowDirection = document.FlowDirection == FlowDirection.RightToLeft
-                    ? FlowDirection.LeftToRight
-                    : FlowDirection.RightToLeft;
-            }
+            _viewer.ToggleDirection();
             BuildLeading();
         }
 
@@ -287,17 +262,16 @@ public static class MarkdownViewer
             _fullyLoaded = false;
             try
             {
-                var flow = await BuildFlowAsync(text);
+                var chunks = await BuildChunksAsync(text);
                 if (WindowLifecycle.IsClosingOrClosed(this)) return;
-                // The first batch was already shown through onFirstBatch; this only waits for
-                // the background completion. It keeps the loading bar until fully searchable.
-                if (_viewer.Document == null) _viewer.Document = flow;
+                _viewer.SetChunks(chunks);
+                _fullyLoaded = true;
             }
             catch (Exception ex)
             {
                 Log.Write($"Preview render error: {ex}");
                 if (WindowLifecycle.IsClosingOrClosed(this)) return;
-                _viewer.Document = MarkdownFlow.FromPlain(text);
+                _viewer.SetChunks([new FlowChunk { Text = text, Build = () => MarkdownFlow.FromPlain(text) }]);
                 _fullyLoaded = true;
             }
             _viewer.Zoom = 100;
@@ -307,61 +281,18 @@ public static class MarkdownViewer
             BuildLeading();
         }
 
-        private void ShowFirstBatch(FlowDocument flow)
+        private async Task<IReadOnlyList<FlowChunk>> BuildChunksAsync(string text)
         {
-            if (WindowLifecycle.IsClosingOrClosed(this)) return;
-            _viewer.Document = flow;
-            _viewer.Zoom = 100;
-            _zoom.Text = "100%";
-            ScrollToTop();
-            BuildLeading();
-        }
-
-        private async Task EnsureFullyLoadedAsync()
-        {
-            while (!_fullyLoaded && !WindowLifecycle.IsClosingOrClosed(this))
-                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
-        }
-
-        private async Task<FlowDocument> BuildFlowAsync(string text)
-        {
-            const int initialBlocks = 40;
-            void OnFirst(FlowDocument d) => Dispatcher.InvokeAsync(() => ShowFirstBatch(d), System.Windows.Threading.DispatcherPriority.Loaded);
-            FlowDocument flow;
             if (TexFlow.LooksLikeLatex(text))
-            {
-                flow = TexFlow.FromLatex(text, null, OpenTarget);
-                OnFirst(flow);
-                _fullyLoaded = true;
-                return flow;
-            }
+                return [new FlowChunk { Text = text, Build = () => TexFlow.FromLatex(text, null, OpenTarget) }];
+
             if (LooksLikeHtml(text))
             {
                 var doc = await Task.Run(() => Adawat.Core.Documents.HtmlReader.Read(text, _heading)).ConfigureAwait(true);
-                flow = await DocFlow.FromDocAsync(doc, null, OpenTarget, 13, yieldForUi: true, initialBlocks, OnFirst).ConfigureAwait(true);
-                _fullyLoaded = true;
-                return flow;
+                return await Task.Run(() => DocFlow.Chunk(doc, null, OpenTarget)).ConfigureAwait(true);
             }
-            flow = MarkdownFlow.LooksLikeMarkdown(text)
-                ? await MarkdownFlow.FromMarkdownAsync(text, null, OpenTarget, 13, yieldForUi: true, initialBlocks, OnFirst).ConfigureAwait(true)
-                : await MarkdownFlow.FromPlainAsync(text, null, 13, yieldForUi: true, initialBlocks, OnFirst).ConfigureAwait(true);
-            _fullyLoaded = true;
-            return flow;
-        }
 
-        /// <summary>FlowDocumentScrollViewer has no ScrollToHome, so the template's scroller is used.</summary>
-        private void ScrollToTop()
-        {
-            if (Scroller() is { } scroller)
-                scroller.ScrollToTop();
-            else
-                _viewer.Document?.Blocks.FirstBlock?.BringIntoView();
-        }
-
-        private ScrollViewer? Scroller()
-        {
-            _viewer.ApplyTemplate();
-            return _viewer.Template?.FindName("PART_ContentHost", _viewer) as ScrollViewer;
+            return await Task.Run(() => MarkdownFlow.Chunk(text, null, OpenTarget)).ConfigureAwait(true);
         }
 
         private void ToggleFind()
@@ -378,116 +309,26 @@ public static class MarkdownViewer
             ClearFind();
         }
 
-        private async void FindNext(bool forward)
+        private void FindNext(bool forward)
         {
             var query = _findBox.Text;
             if (query.Trim().Length == 0)
             {
-                ClearFind();
+                _viewer.ClearFind();
                 _findStatus.Text = "";
                 return;
             }
 
-            ClearFind();
             if (!_fullyLoaded)
             {
                 _findStatus.Text = L10n.T("Loading document...");
-                await EnsureFullyLoadedAsync();
-                if (WindowLifecycle.IsClosingOrClosed(this)) return;
-                if (_findBox.Text != query) return;
-            }
-            if (_viewer.Document is not { } document) return;
-
-            var content = new TextRange(document.ContentStart, document.ContentEnd).Text;
-            if (string.IsNullOrEmpty(content))
-            {
-                _findStatus.Text = L10n.T("No matches");
                 return;
             }
 
-            var compare = StringComparison.OrdinalIgnoreCase;
-            var start = CurrentFlowOffset(document, forward);
-            int at = -1;
-            if (forward)
-            {
-                at = content.IndexOf(query, Math.Clamp(start, 0, content.Length), compare);
-                if (at < 0 && start > 0) at = content.IndexOf(query, 0, compare);
-            }
-            else
-            {
-                var from = Math.Clamp(start - 1, 0, Math.Max(0, content.Length - 1));
-                if (content.Length > 0) at = content.LastIndexOf(query, from, compare);
-                if (at < 0 && start < content.Length) at = content.LastIndexOf(query, content.Length - 1, compare);
-            }
-
-            if (at < 0)
-            {
-                _findStatus.Text = L10n.T("No matches");
-                return;
-            }
-
-            var pointer = GetTextPointerAtOffset(document.ContentStart, at);
-            var end = GetTextPointerAtOffset(pointer ?? document.ContentStart, query.Length);
-            if (pointer == null || end == null)
-            {
-                _findStatus.Text = L10n.T("No matches");
-                return;
-            }
-
-            var range = new TextRange(pointer, end);
-            range.ApplyPropertyValue(TextElement.BackgroundProperty, Theme.AccentSoft);
-            _viewer.Focus();
-            range.Select(pointer, end);
-            pointer.Paragraph?.BringIntoView();
-            _findRange = range;
-            _findStatus.Text = L10n.T("Match");
+            _findStatus.Text = _viewer.Find(query, forward) ? L10n.T("Match") : L10n.T("No matches");
         }
 
-        private void ClearFind()
-        {
-            if (_findRange == null) return;
-            try
-            {
-                _findRange.ApplyPropertyValue(TextElement.BackgroundProperty, Brushes.Transparent);
-            }
-            catch { }
-            _findRange = null;
-        }
-
-        private int CurrentFlowOffset(FlowDocument document, bool forward)
-        {
-            var selection = _viewer.Selection;
-            if (selection != null && !selection.IsEmpty)
-            {
-                var p = forward ? selection.End : selection.Start;
-                return Math.Max(0, new TextRange(document.ContentStart, p).Text.Length);
-            }
-            return 0;
-        }
-
-        private static TextPointer? GetTextPointerAtOffset(TextPointer start, int offset)
-        {
-            var navigator = start;
-            var remaining = Math.Max(0, offset);
-            while (navigator != null)
-            {
-                if (navigator.GetPointerContext(LogicalDirection.Forward) == TextPointerContext.Text)
-                {
-                    var text = navigator.GetTextInRun(LogicalDirection.Forward);
-                    if (remaining <= text.Length)
-                        return navigator.GetPositionAtOffset(remaining, LogicalDirection.Forward);
-                    remaining -= text.Length;
-                    navigator = navigator.GetPositionAtOffset(text.Length, LogicalDirection.Forward);
-                }
-                else
-                {
-                    var next = navigator.GetNextContextPosition(LogicalDirection.Forward);
-                    if (next == null) break;
-                    navigator = next;
-                }
-            }
-            return navigator;
-        }
+        private void ClearFind() => _viewer.ClearFind();
 
         private void OnFindKeyDown(object sender, KeyEventArgs e)
         {
