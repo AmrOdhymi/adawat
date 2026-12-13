@@ -18,6 +18,8 @@ public sealed class DragMonitor : IDisposable
 
     /// <summary>A modifier key went down while files were being dragged, with the pointer position in screen pixels.</summary>
     public event Action<ModifierKey, System.Windows.Point>? KeyDuringDrag;
+    /// <summary>The wheel turned while the drag wheel is open, with the raw notch delta.</summary>
+    public event Action<int>? WheelTurned;
     /// <summary>The left button came back up: the drag ended, dropped somewhere or cancelled.</summary>
     public event Action? DragEnded;
 
@@ -45,6 +47,16 @@ public sealed class DragMonitor : IDisposable
         {
             var message = (int)wParam;
             var data = System.Runtime.InteropServices.Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
+            if (message == Native.WM_MOUSEWHEEL && IsWheelActive?.Invoke() == true)
+            {
+                // During a shell drag the wheel messages go to Explorer's drag image, and with
+                // MouseWheelRouting=2 they go to whatever is under the pointer, never to us. The
+                // low-level hook is the only place that sees every notch; swallow it so the
+                // folder behind the drag does not scroll at the same time.
+                var delta = (short)(data.MouseData >> 16);
+                if (delta != 0) WheelTurned?.Invoke(delta);
+                return (IntPtr)1;
+            }
             switch (message)
             {
                 case Native.WM_LBUTTONDOWN:

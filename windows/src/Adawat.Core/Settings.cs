@@ -16,6 +16,12 @@ public enum AppTheme { PaperInk, GraphitePro }
 /// <summary>Light or dark palette. Named to avoid colliding with <c>System.Windows.ThemeMode</c>.</summary>
 public enum AppThemeMode { Light, Dark }
 
+/// <summary>Unit the taskbar readout uses for the two speeds. Auto picks B, KB, MB or GB.</summary>
+public enum RateUnit { Auto, Bytes, Kilobytes, Megabytes }
+
+/// <summary>Whether a kilobyte is 1000 bytes (NetBalancer's convention) or 1024 (KiB).</summary>
+public enum ByteBase { Decimal, Binary }
+
 /// <summary>Everything the user can change, saved as JSON in %APPDATA%\Adawat\settings.json.</summary>
 public sealed class Settings
 {
@@ -42,6 +48,21 @@ public sealed class Settings
 
     /// <summary>Interface GUID whose traffic is shown. Empty means follow the active connection.</summary>
     public string NetworkAdapterId { get; set; } = "";
+
+    /// <summary>Shows the two-line upload/download readout inside the Windows taskbar.</summary>
+    public bool ShowTaskbarMonitor { get; set; }
+
+    /// <summary>Text size of the taskbar rates, in device-independent points. 8–13 fit the bar.</summary>
+    public double TaskbarReadoutFontSize { get; set; } = 10.5;
+
+    /// <summary>Unit shown for the taskbar rates; Auto adapts from B/s to GB/s.</summary>
+    public RateUnit TaskbarRateUnit { get; set; } = RateUnit.Auto;
+
+    /// <summary>Keeps the selected unit (KB or KiB) while the readout and tooltip divide.</summary>
+    public ByteBase TaskbarByteBase { get; set; } = ByteBase.Decimal;
+
+    /// <summary>The wheel shown by a file drop or the taskbar monitor; remembered between uses.</summary>
+    public WheelMode LastWheelMode { get; set; } = WheelMode.Tools;
 
     public bool IsQuickToolEnabled(string id) => EnabledQuickTools == null || EnabledQuickTools.Contains(id);
 
@@ -114,6 +135,8 @@ public sealed class Settings
 
         if (ClipboardTextLimit is not (0 or 100 or 500 or 1000)) { ClipboardTextLimit = 0; changed = true; }
         if (ClipboardImageLimit is not (10 or 30 or 50)) { ClipboardImageLimit = 10; changed = true; }
+
+        if (TaskbarReadoutFontSize is < 8 or > 13 || double.IsNaN(TaskbarReadoutFontSize)) { TaskbarReadoutFontSize = 10.5; changed = true; }
 
         if (changed) Save();
     }

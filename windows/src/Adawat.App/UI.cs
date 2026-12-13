@@ -203,7 +203,16 @@ public static class UI
     /// <summary>A menu item that resolves its text and icon colour from live theme resources.</summary>
     public static MenuItem MenuEntry(string title, Action? click = null, string? icon = null, bool enabled = true)
     {
-        var item = new MenuItem { Header = L10n.T(title), IsEnabled = enabled };
+        // A TextBlock header with trimming off keeps every label whole. MenuItem's default string
+        // presenter can ellipse a long label even when the menu has room for the full text.
+        var label = new TextBlock
+        {
+            Text = L10n.T(title),
+            TextTrimming = TextTrimming.None,
+            TextWrapping = TextWrapping.NoWrap,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var item = new MenuItem { Header = label, IsEnabled = enabled };
         item.SetResourceReference(Control.ForegroundProperty, "Theme.Ink");
         item.SetResourceReference(Control.FontFamilyProperty, "Theme.Font");
         if (icon is not null)

@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using Adawat.Core;
 
 namespace Adawat.App.Wheel;
@@ -19,6 +20,26 @@ public static class WheelGeometry
     /// <summary>Text width that fits inside one petal at the label radius, with a gap at both edges.</summary>
     public static double LabelWidth(int count) =>
         Math.Clamp(2 * Math.PI * LabelRadius / Math.Max(count, 1) - 12, 30, 76);
+
+    /// <summary>
+    /// Device pixels per DIP for a window. Before the first Show there is no presentation source,
+    /// so the window handle's real DPI is used. Falling back to an identity matrix made the first
+    /// wheel open assume 100% and place itself partly below the screen on a 125% display.
+    /// </summary>
+    public static double Scale(Window window)
+    {
+        var source = PresentationSource.FromVisual(window);
+        if (source?.CompositionTarget is { } target && target.TransformToDevice.M11 > 0)
+            return target.TransformToDevice.M11;
+        var handle = new WindowInteropHelper(window).Handle;
+        if (handle != IntPtr.Zero)
+        {
+            var dpi = Native.GetDpiForWindow(handle);
+            if (dpi > 0) return dpi / 96.0;
+        }
+        var visual = VisualTreeHelper.GetDpi(window);
+        return visual.DpiScaleX > 0 ? visual.DpiScaleX : 1;
+    }
 
     /// <summary>Shrinks a label just enough that long titles stay inside the petal instead of touching its edges.</summary>
     public static double LabelFontSize(string text, int count, double max = 9.5)
@@ -99,8 +120,9 @@ public static class WheelGeometry
 }
 
 /// <summary>
-/// The wheel: a borderless, never-focused window under the pointer that accepts the drag. It learns which files are being
-/// dragged when the drag enters it, lights the petal under the pointer, and runs that choice on drop.
+/// The wheel: a borderless window under the pointer. During a shell drag it stays unfocused, learns
+/// the dragged files when they enter, lights the petal under the pointer, and runs that choice on
+/// drop. A wheel opened by a taskbar file drop is instead activated and picked with a click.
 /// </summary>
 public sealed class WheelWindow : Window
 {
@@ -110,12 +132,24 @@ public sealed class WheelWindow : Window
     private readonly Canvas _petals = new() { Width = WheelGeometry.Size, Height = WheelGeometry.Size, IsHitTestVisible = false };
     private readonly TextBlock _center = new() { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Ink, MaxWidth = 64 };
     private readonly Border _centerPill;
+    private readonly StackPanel _modeBar;
+    private readonly List<ModeChip> _modeChips = [];
+    private static readonly WheelMode[] Modes = [WheelMode.Convert, WheelMode.Tools, WheelMode.Actions];
     private readonly ScaleTransform _scale = new(0.9, 0.9, WheelGeometry.Size / 2, WheelGeometry.Size / 2);
     private IReadOnlyList<AdawatOperation> _operations = [];
     private IReadOnlyList<string> _files = [];
     private int? _hovered;
     private bool _isOverCenter;
     private bool _shown;
+    private bool _clickMode;
+    private bool _pressedInside;
+    private bool _dragActive;
+    private readonly DispatcherTimer _clickWatch;
+    private readonly DispatcherTimer _saveWatch;
+    private bool _savePending;
+    private int _wheelDelta;
+
+    private sealed record ModeChip(WheelMode Mode, Border Border, TextBlock Text);
 
     public WheelMode Mode { get; private set; }
 
@@ -153,9 +187,69 @@ public sealed class WheelWindow : Window
             Effect = new DropShadowEffect { BlurRadius = 6, ShadowDepth = 2, Direction = 270, Opacity = 0.1 },
         };
         _center.VerticalAlignment = VerticalAlignment.Center;
+
+        // Three key pills sit just above the rim. A shell drag owns the mouse button and the
+        // wheel messages, so the pills answer to hover during a drag and to a click afterwards.
+        _modeBar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 2, 0, 0),
+            Background = Brushes.Transparent,
+        };
+        foreach (var mode in Modes)
+        {
+            var text = new TextBlock
+            {
+                FontFamily = Theme.LabelFont,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.Muted,
+                TextAlignment = TextAlignment.Center,
+                IsHitTestVisible = false,
+            };
+            var chip = new Border
+            {
+                Child = text,
+                Background = Theme.Surface,
+                BorderBrush = Theme.Line,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(3, 0, 3, 0),
+                MinWidth = 46,
+                Cursor = Cursors.Hand,
+                SnapsToDevicePixels = true,
+                AllowDrop = true,
+            };
+            ToolTipService.SetToolTip(chip, L10n.T($"{ModeTitle(mode)} wheel"));
+            var chosen = mode;
+            chip.MouseEnter += (_, _) =>
+            {
+                if (_shown && _dragActive) SetMode(chosen);
+            };
+            chip.MouseLeftButtonDown += (_, e) => e.Handled = true;
+            chip.MouseLeftButtonUp += (_, e) =>
+            {
+                if (_shown) SetMode(chosen);
+                e.Handled = true;
+            };
+            chip.DragEnter += (_, e) => DragOverChip(e, chosen);
+            chip.DragOver += (_, e) => DragOverChip(e, chosen);
+            chip.Drop += (_, e) =>
+            {
+                e.Effects = DragDropEffects.None;
+                e.Handled = true;
+            };
+            _modeBar.Children.Add(chip);
+            _modeChips.Add(new ModeChip(chosen, chip, text));
+        }
+
         _root.Children.Add(disc);
         _root.Children.Add(_petals);
         _root.Children.Add(_centerPill);
+        _root.Children.Add(_modeBar);
         _root.RenderTransform = _scale;
         _root.AllowDrop = true;
         _root.DragEnter += (_, e) => OnDrag(e, entering: true);
@@ -167,14 +261,181 @@ public sealed class WheelWindow : Window
             if (p.X <= 0 || p.Y <= 0 || p.X >= _root.ActualWidth || p.Y >= _root.ActualHeight) SetHovered(null);
         };
         _root.Drop += OnDrop;
+        _root.MouseMove += (_, e) =>
+        {
+            if (_clickMode) Track(e.GetPosition(_root));
+        };
+        _root.MouseLeave += (_, _) =>
+        {
+            if (!_clickMode) return;
+            _hovered = null;
+            _isOverCenter = false;
+            Draw();
+        };
+        _root.MouseLeftButtonUp += (_, _) =>
+        {
+            _pressedInside = false;
+            OnClick();
+        };
+        _root.MouseLeftButtonDown += (_, _) =>
+        {
+            if (_clickMode) _pressedInside = true;
+        };
         Content = _root;
-        SourceInitialized += (_, _) => Native.MakeToolWindow(new WindowInteropHelper(this).Handle);
+        SourceInitialized += (_, _) =>
+        {
+            Native.MakeToolWindow(new WindowInteropHelper(this).Handle);
+            if (PresentationSource.FromVisual(this) is HwndSource source) source.AddHook(WheelHook);
+        };
+        Deactivated += (_, _) =>
+        {
+            if (_clickMode) HideWheel();
+        };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (!_clickMode || e.Key != Key.Escape) return;
+            HideWheel();
+            e.Handled = true;
+        };
+
+        // Last wheel mode is written once the user stops switching, not on every notch: a file
+        // write per mode change was visible while spinning the wheel quickly.
+        _saveWatch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        _saveWatch.Tick += (_, _) => FlushSettings();
+
+        // Fallback dismissal if the window could not take focus: hide on a new outside click.
+        _clickWatch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+        _clickWatch.Tick += (_, _) =>
+        {
+            if (!_clickMode || !_shown)
+            {
+                _clickWatch.Stop();
+                return;
+            }
+            if (!Native.IsDown(Native.VK_LBUTTON))
+            {
+                _pressedInside = false;
+                return;
+            }
+            if (_pressedInside) return;
+            if (!Native.GetCursorPos(out var p) ||
+                !Native.GetWindowRect(new WindowInteropHelper(this).Handle, out var rect)) return;
+            if (p.X < rect.Left || p.X >= rect.Right || p.Y < rect.Top || p.Y >= rect.Bottom) HideWheel();
+        };
+    }
+
+    private IntPtr WheelHook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message != Native.WM_MOUSEWHEEL || !_shown) return IntPtr.Zero;
+        var delta = (short)((long)wParam >> 16);
+        WheelTurned(delta);
+        handled = true;
+        return IntPtr.Zero;
+    }
+
+    /// <summary>
+    /// One mode per notch, from a normal mouse or a high-resolution wheel/touchpad. The low-level
+    /// hook in <see cref="DragMonitor"/> feeds this while a shell drag owns the wheel messages.
+    /// </summary>
+    public void WheelTurned(int delta)
+    {
+        if (!_shown || delta == 0) return;
+        _wheelDelta += delta;
+        var steps = _wheelDelta / 120;
+        if (steps == 0) return;
+        _wheelDelta -= steps * 120;
+        var direction = steps > 0 ? 1 : -1;
+        // A fast spin can deliver several notches at once; follow it instead of swallowing the rest.
+        for (var i = 0; i < Math.Min(Math.Abs(steps), Modes.Length); i++) CycleMode(direction);
+    }
+
+    /// <summary>Switches to the next/previous drag wheel without a keyboard.</summary>
+    public void CycleMode(int direction)
+    {
+        var index = Array.IndexOf(Modes, Mode);
+        var next = Modes[(index + direction + Modes.Length) % Modes.Length];
+        SetMode(next);
+    }
+
+    /// <summary>Switches the active wheel in place, without moving or re-showing the window.</summary>
+    private void SetMode(WheelMode mode)
+    {
+        if (Mode == mode)
+        {
+            UpdateModeChips();
+            return;
+        }
+        Mode = mode;
+        RememberMode(mode);
+        _operations = Catalog.For(mode, _files);
+        _hovered = null;
+        _isOverCenter = false;
+        Draw();
+        Sounds.Tick();
+    }
+
+    private void RememberMode(WheelMode mode)
+    {
+        Settings.Current.LastWheelMode = mode;
+        _savePending = true;
+        _saveWatch.Stop();
+        _saveWatch.Start();
+    }
+
+    /// <summary>Writes a pending last-wheel-mode now; also called when the wheel closes.</summary>
+    public void FlushSettings()
+    {
+        _saveWatch.Stop();
+        if (!_savePending) return;
+        _savePending = false;
+        Settings.Current.Save();
+    }
+
+    private void DragOverChip(DragEventArgs e, WheelMode mode)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        _dragActive = true;
+        if (_hovered is not null || _isOverCenter)
+        {
+            _hovered = null;
+            _isOverCenter = false;
+            Draw();
+        }
+        SetMode(mode);
+        // A key pill is a switcher, never a drop target.
+        e.Effects = DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void UpdateModeChips()
+    {
+        foreach (var chip in _modeChips)
+        {
+            var active = chip.Mode == Mode;
+            chip.Text.Text = ModeKey(chip.Mode);
+            chip.Text.Foreground = active ? Theme.OnAccent : Theme.Muted;
+            chip.Border.Background = active ? Theme.Accent : Theme.Surface;
+            chip.Border.BorderBrush = active ? Theme.Accent2 : Theme.Line;
+        }
+    }
+
+    private static string ModeKey(WheelMode mode)
+    {
+        var settings = Settings.Current;
+        var key = mode switch
+        {
+            WheelMode.Convert => settings.ConvertKey,
+            WheelMode.Tools => settings.ToolsKey,
+            _ => settings.ActionsKey,
+        };
+        return Tray.Key(key);
     }
 
     /// <summary>Opens (or switches) the wheel for <paramref name="mode"/> centred on <paramref name="screenPixels"/>.</summary>
     public void Show(WheelMode mode, Point screenPixels)
     {
         if (WindowLifecycle.IsClosingOrClosed(this)) return;
+        _wheelDelta = 0;
         Mode = mode;
         if (!_shown)
         {
@@ -182,11 +443,14 @@ public sealed class WheelWindow : Window
             _operations = [];
             _hovered = null;
             _isOverCenter = false;
+            _clickMode = false;
+            _dragActive = false;
             Opacity = 0;
 
             // Create the handle and lay the wheel out while it is still hidden, so the first visible
             // frame is already drawn in place instead of flashing at the old position.
             new WindowInteropHelper(this).EnsureHandle();
+            Native.MakeToolWindow(new WindowInteropHelper(this).Handle);
             Place(screenPixels);
             Draw();
             base.Show();
@@ -206,10 +470,68 @@ public sealed class WheelWindow : Window
         Sounds.Tick();
     }
 
+    /// <summary>
+    /// Opens the drag wheel for files dropped on the taskbar readout, centred on the pointer.
+    /// The shell drop has already finished, so the wheel stays open and a petal is chosen by click.
+    /// </summary>
+    public void ShowFiles(WheelMode mode, IReadOnlyList<string> files, Point screenPixels)
+    {
+        if (WindowLifecycle.IsClosingOrClosed(this)) return;
+        if (!_shown) Show(mode, screenPixels);
+        else
+        {
+            Mode = mode;
+            Place(screenPixels);
+        }
+        _files = files;
+        _operations = Catalog.For(mode, files);
+        _hovered = null;
+        _isOverCenter = false;
+        _clickMode = true;
+        _dragActive = false;
+        _pressedInside = true;
+        Draw();
+        _clickWatch.Start();
+
+        // The drop is over, so the wheel may take focus: it then receives mouse-wheel messages even
+        // when Windows scrolls only the active window, Escape works, and clicking elsewhere dismisses it.
+        Native.MakeActivatable(new WindowInteropHelper(this).Handle);
+        if (!IsActive)
+        {
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                if (_clickMode && _shown) Activate();
+            };
+            timer.Start();
+        }
+    }
+
+    /// <summary>Called when a shell drag ends; a wheel opened by a drop stays for the click.</summary>
+    public void EndDrag()
+    {
+        _dragActive = false;
+        if (_clickMode) return;
+        HideWheel();
+    }
+
     public void HideWheel()
     {
-        if (!_shown) return;
+        _clickWatch.Stop();
+        _dragActive = false;
+        _wheelDelta = 0;
+        FlushSettings();
+        if (!_shown)
+        {
+            _clickMode = false;
+            return;
+        }
+        var click = _clickMode;
         _shown = false;
+        _clickMode = false;
+        // Return to the non-activating drag behaviour after a click-driven menu closes.
+        if (click) Native.MakeToolWindow(new WindowInteropHelper(this).Handle);
         if (WindowLifecycle.IsClosingOrClosed(this)) return;
         var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(120));
         fade.Completed += (_, _) =>
@@ -224,9 +546,7 @@ public sealed class WheelWindow : Window
     /// <summary>Centres the window on the pointer, kept inside the work area of that screen.</summary>
     private void Place(Point screenPixels)
     {
-        var source = PresentationSource.FromVisual(this);
-        var toDevice = source?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
-        var scale = toDevice.M11 <= 0 ? 1 : toDevice.M11;
+        var scale = WheelGeometry.Scale(this);
         var screen = Native.WorkArea((int)screenPixels.X, (int)screenPixels.Y);
         var size = WheelGeometry.Size * scale;
         var x = Math.Clamp(screenPixels.X - size / 2, screen.Left, screen.Right - size);
@@ -238,23 +558,21 @@ public sealed class WheelWindow : Window
     private void OnDrag(DragEventArgs e, bool entering)
     {
         e.Handled = true;
+        if (entering) _dragActive = true;
         if (entering && e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
         {
             _files = files;
             _operations = Catalog.For(Mode, _files);
             _hovered = null;
             _isOverCenter = false;
+            _clickMode = false;
             Draw();
         }
 
         var pos = e.GetPosition(_root);
-        double dx = pos.X - WheelGeometry.Size / 2;
-        double dy = pos.Y - WheelGeometry.Size / 2;
-        double dist = Math.Sqrt(dx * dx + dy * dy);
-        var isCenter = dist <= WheelGeometry.InnerRadius;
-
-        var index = _operations.Count > 0 ? WheelGeometry.Index(pos, _operations.Count) : null;
-        SetHoverState(index, isCenter);
+        Track(pos);
+        var isCenter = _isOverCenter;
+        var index = _hovered;
 
         // Never "move": Explorer would delete the originals after the drop.
         // If over center, effects is None to indicate cancel.
@@ -263,9 +581,33 @@ public sealed class WheelWindow : Window
                   : index != null && e.AllowedEffects.HasFlag(DragDropEffects.Link) ? DragDropEffects.Link : DragDropEffects.None;
     }
 
+    /// <summary>Marks the petal or centre under a pointer position.</summary>
+    private void Track(Point pos)
+    {
+        double dx = pos.X - WheelGeometry.Size / 2;
+        double dy = pos.Y - WheelGeometry.Size / 2;
+        var isCenter = Math.Sqrt(dx * dx + dy * dy) <= WheelGeometry.InnerRadius;
+        var index = _operations.Count > 0 ? WheelGeometry.Index(pos, _operations.Count) : null;
+        SetHoverState(index, isCenter);
+    }
+
+    /// <summary>Runs the petal clicked after a file drop; the centre cancels.</summary>
+    private void OnClick()
+    {
+        if (!_clickMode) return;
+        var operation = _hovered is { } index && index < _operations.Count ? _operations[index] : null;
+        var files = _files.ToArray();
+        var wasOverCenter = _isOverCenter;
+        HideWheel();
+
+        if (wasOverCenter || operation is null || files.Length == 0) return;
+        Dispatcher.BeginInvoke(() => Runner.Start(operation, files), System.Windows.Threading.DispatcherPriority.Background);
+    }
+
     private void OnDrop(object sender, DragEventArgs e)
     {
         e.Handled = true;
+        _dragActive = false;
         var operation = _hovered is { } index && index < _operations.Count ? _operations[index] : null;
         var files = e.Data.GetData(DataFormats.FileDrop) as string[] ?? _files.ToArray();
         var wasOverCenter = _isOverCenter;
@@ -291,6 +633,7 @@ public sealed class WheelWindow : Window
 
     private void Draw()
     {
+        UpdateModeChips();
         _petals.Children.Clear();
         var count = _operations.Count;
         for (var index = 0; index < count; index++)
@@ -338,7 +681,9 @@ public sealed class WheelWindow : Window
         {
             var current = _hovered is { } h && h < count ? _operations[h] : null;
             var isTool = current is { Badge: null };
-            _center.Text = current?.WheelLabel ?? (_files.Count > 0 && count == 0 ? L10n.Upper(L10n.T("NO OPTIONS")) : L10n.Upper(L10n.T(ModeTitle(Mode))));
+            _center.Text = current?.WheelLabel ?? (_files.Count > 0 && count == 0
+                ? L10n.Upper(L10n.T("NO OPTIONS"))
+                : $"{L10n.Upper(L10n.T(ModeTitle(Mode)))} {(int)Mode + 1}/3");
             _center.Foreground = Theme.Ink;
             _centerPill.Background = Theme.Hub;
             _centerPill.BorderBrush = Theme.Line;

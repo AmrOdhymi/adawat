@@ -6,8 +6,10 @@ namespace Adawat.App;
 
 /// <summary>
 /// Renders windows to PNG for checking builds and for the documentation, without showing them:
-///   Adawat.exe --snapshot-window &lt;name&gt; &lt;out.png&gt; [files…]
+///   Adawat.exe --snapshot-window &lt;name|taskbar&gt; &lt;out.png&gt; [files…]
 ///   Adawat.exe --snapshot-wheel &lt;convert|tools|actions&gt; &lt;out.png&gt; &lt;files…&gt; [hovered index]
+///   Adawat.exe --snapshot-menu &lt;plain|monitor&gt; &lt;out.png&gt;
+///   Adawat.exe --snapshot-taskbar-live [seconds]   (installs the readout for a live screenshot)
 /// </summary>
 public static class Snapshots
 {
@@ -26,6 +28,18 @@ public static class Snapshots
 
     private static int Render(string[] args)
     {
+        if (args.Length >= 2 && args[0] == "--snapshot-taskbar-live")
+        {
+            Theme.ApplyFromSettings();
+            UI.InstallThemeResources();
+            var was = Core.Settings.Current.ShowTaskbarMonitor;
+            Core.Settings.Current.ShowTaskbarMonitor = true;
+            TaskbarMonitor.Refresh();
+            Pump(TimeSpan.FromSeconds(args.Length > 1 && double.TryParse(args[1], out var seconds) ? seconds : 5));
+            TaskbarMonitor.Stop();
+            Core.Settings.Current.ShowTaskbarMonitor = was;
+            return 0;
+        }
         if (args.Length < 3) return 2;
         Theme.ApplyFromSettings();
         UI.InstallThemeResources();
@@ -35,7 +49,8 @@ public static class Snapshots
         {
             var name = args[1];
             var files = args.Skip(3).Select(Path.GetFullPath).ToList();
-            window = name switch
+            if (name == "taskbar") element = TaskbarMonitor.Preview();
+            else window = name switch
             {
                 "welcome0" or "welcome1" or "welcome2" or "welcome3" => WelcomeWindow.Make(name[^1] - '0'),
                 "settings" => SettingsWindow.Make(),
@@ -43,7 +58,7 @@ public static class Snapshots
                 "network" => NetworkWindow.Make(),
                 _ => ToolWindows.Make(name, files),
             };
-            if (window == null) { Console.Error.WriteLine($"No window {name}. Known: {string.Join(" ", ToolWindows.Names)}"); return 2; }
+            if (window == null && element == null) { Console.Error.WriteLine($"No window {name}. Known: {string.Join(" ", ToolWindows.Names)}"); return 2; }
         }
         else if (args[0] == "--snapshot-wheel")
         {
@@ -51,6 +66,16 @@ public static class Snapshots
             var files = args.Skip(3).Where(a => !int.TryParse(a, out _)).Select(Path.GetFullPath).ToList();
             int? hovered = args.Skip(3).Select(a => int.TryParse(a, out var i) ? i : (int?)null).FirstOrDefault(i => i != null);
             element = Wheel.WheelPreview.Make(mode, files, hovered);
+        }
+        else if (args[0] == "--snapshot-menu")
+        {
+            // Lays the shared tray/readout menu out without opening a popup window, so the labels
+            // can be checked for clipping the same way a user sees them.
+            var menu = Tray.AppMenu(monitorActive: args[1] == "monitor");
+            menu.ApplyTemplate();
+            menu.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            menu.Arrange(new Rect(new Point(), menu.DesiredSize));
+            element = menu;
         }
         if (window != null)
         {

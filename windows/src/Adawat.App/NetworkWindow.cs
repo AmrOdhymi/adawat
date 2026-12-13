@@ -182,9 +182,10 @@ public static class NetworkWindow
             if (customPanel.Visibility != custom) customPanel.Visibility = custom;
 
             var usage = selected == null ? default : NetworkMonitor.UsageFor(selected.Id, from, to);
-            SetText(downValue, Bytes(usage.Down));
-            SetText(upValue, Bytes(usage.Up));
-            SetText(totalValue, Bytes(usage.Total));
+            var basis = Settings.Current.TaskbarByteBase;
+            SetText(downValue, NetworkFormat.Bytes(usage.Down, basis));
+            SetText(upValue, NetworkFormat.Bytes(usage.Up, basis));
+            SetText(totalValue, NetworkFormat.Bytes(usage.Total, basis));
             SetText(downSub, usage.Total == 0 ? "Nothing recorded" : $"{Percent(usage.Down, usage.Total)} of total");
             SetText(upSub, usage.Total == 0 ? "Nothing recorded" : $"{Percent(usage.Up, usage.Total)} of total");
             var days = (to.Date - from.Date).Days + 1;
@@ -192,7 +193,7 @@ public static class NetworkWindow
             SetText(rangeLabel, RangeText(from, to));
 
             var (rateDown, rateUp) = selected == null ? default : NetworkMonitor.LiveRate(selected.Id);
-            SetText(liveValue, $"\u2193 {Rate(rateDown)}     \u2191 {Rate(rateUp)}");
+            SetText(liveValue, $"\u2193 {NetworkFormat.Rate(rateDown, RateUnit.Auto, basis)}     \u2191 {NetworkFormat.Rate(rateUp, RateUnit.Auto, basis)}");
 
             SetText(note, $"Adawat records totals while it is running. History starts {NetworkMonitor.TrackingSince.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}; usage before that date is not available.");
         }
@@ -200,6 +201,7 @@ public static class NetworkWindow
         void RefreshChart()
         {
             var first = DateTime.Today.AddDays(-13);
+            var basis = Settings.Current.TaskbarByteBase;
             var days = selected == null
                 ? Enumerable.Range(0, 14).Select(i => new DailyUsage(first.AddDays(i), 0, 0)).ToList()
                 : NetworkMonitor.DailySeries(selected.Id, first, DateTime.Today);
@@ -240,7 +242,7 @@ public static class NetworkWindow
                 var hit = new Border
                 {
                     Background = Brushes.Transparent, Child = bars,
-                    ToolTip = $"{day.Day:ddd, d MMM}\nDownload  {Bytes(day.Down)}\nUpload  {Bytes(day.Up)}",
+                    ToolTip = $"{day.Day:ddd, d MMM}\nDownload  {NetworkFormat.Bytes(day.Down, basis)}\nUpload  {NetworkFormat.Bytes(day.Up, basis)}",
                 };
                 Grid.SetColumn(hit, i);
                 chartBody.Children.Add(hit);
@@ -372,17 +374,7 @@ public static class NetworkWindow
     }
 
     /// <summary>Bytes with a short unit, e.g. 1.24 GB.</summary>
-    public static string Bytes(long bytes)
-    {
-        if (bytes <= 0) return "0 B";
-        string[] units = ["B", "KB", "MB", "GB", "TB", "PB"];
-        double value = bytes;
-        var unit = 0;
-        while (value >= 1024 && unit < units.Length - 1) { value /= 1024; unit++; }
-        if (unit == 0) return $"{bytes} B";
-        var format = value >= 100 ? "0" : value >= 10 ? "0.0" : "0.00";
-        return $"{value.ToString(format, CultureInfo.InvariantCulture)} {units[unit]}";
-    }
+    public static string Bytes(long bytes) => NetworkFormat.Bytes(bytes, Settings.Current.TaskbarByteBase);
 
-    private static string Rate(double bytesPerSecond) => Bytes((long)Math.Max(0, bytesPerSecond)) + "/s";
+    private static string Rate(double bytesPerSecond) => NetworkFormat.Rate(bytesPerSecond, RateUnit.Auto, Settings.Current.TaskbarByteBase);
 }

@@ -30,6 +30,9 @@ public sealed class AdawatApp : Application
     private WheelWindow? _wheel;
     private Tray? _tray;
 
+    /// <summary>The drag wheel, shared with the taskbar readout for file drops.</summary>
+    public static WheelWindow? SharedWheel { get; private set; }
+
     public AdawatApp()
     {
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -51,7 +54,9 @@ public sealed class AdawatApp : Application
         UI.InstallThemeResources();
         NetworkMonitor.Start();
         _wheel = new WheelWindow();
+        SharedWheel = _wheel;
         _drags.IsWheelActive = () => _wheel?.IsWheelShown == true;
+        _drags.WheelTurned += delta => _wheel?.WheelTurned(delta);
         _drags.KeyDuringDrag += (key, point) =>
         {
             var settings = Settings.Current;
@@ -59,16 +64,22 @@ public sealed class AdawatApp : Application
             if (mode is { } m)
             {
                 if (_wheel.IsWheelShown && _wheel.Mode == m)
+                {
                     _wheel.HideWheel();
+                }
                 else
+                {
+                    settings.LastWheelMode = m;
+                    settings.Save();
                     _wheel.Show(m, point);
+                }
             }
         };
         _drags.DragEnded += () =>
         {
             // The drop handler runs before the button-up is seen; a short delay lets it finish first.
             var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
-            timer.Tick += (_, _) => { timer.Stop(); if (!Native.IsDown(Native.VK_LBUTTON)) _wheel.HideWheel(); };
+            timer.Tick += (_, _) => { timer.Stop(); if (!Native.IsDown(Native.VK_LBUTTON)) _wheel.EndDrag(); };
             timer.Start();
         };
         _drags.Start();
@@ -81,11 +92,15 @@ public sealed class AdawatApp : Application
         }));
         _tray = new Tray();
         GlobalHotkeys.Start();
+        TaskbarMonitor.Refresh();
         if (!Settings.Current.HasSeenWelcome) WelcomeWindow.Present();
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        TaskbarMonitor.Stop(restoreTray: false);
+        _wheel?.FlushSettings();
+        SharedWheel = null;
         GlobalHotkeys.Stop();
         NetworkMonitor.Stop();
         _drags.Dispose();

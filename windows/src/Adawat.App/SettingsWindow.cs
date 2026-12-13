@@ -207,6 +207,42 @@ public static class SettingsWindow
             stack.Children.Add(UI.Row("Monitor", UI.Picker(NetworkMonitor.AdapterChoices(), settings.NetworkAdapterId, v => { settings.NetworkAdapterId = v; Save(); })));
             stack.Children.Add(UI.Caption("Automatic follows the connection Windows is using right now. Pick a specific adapter to keep its totals in view even when another connection is active.").Pad(0, 8));
 
+            Section(stack, "Taskbar");
+            stack.Children.Add(UI.Check("Show upload and download speeds inside the taskbar", settings.ShowTaskbarMonitor, v =>
+            {
+                settings.ShowTaskbarMonitor = v;
+                Save();
+                TaskbarMonitor.Refresh();
+            }).Pad(0, 6));
+            stack.Children.Add(UI.Row("Text size", UI.Slider(8, 13, settings.TaskbarReadoutFontSize, v =>
+            {
+                settings.TaskbarReadoutFontSize = v;
+                Save();
+                TaskbarMonitor.RefreshDeferred();
+            }, v => $"{v:0.0} pt", reset: 10.5, width: 140, step: 0.5)));
+            stack.Children.Add(UI.Row("Unit", UI.Picker([
+                (RateUnit.Auto, "Automatic (B to GB)"),
+                (RateUnit.Bytes, "Bytes (B/s)"),
+                (RateUnit.Kilobytes, "Kilobytes (KB/s)"),
+                (RateUnit.Megabytes, "Megabytes (MB/s)"),
+            ], settings.TaskbarRateUnit, v =>
+            {
+                settings.TaskbarRateUnit = v;
+                Save();
+                TaskbarMonitor.RefreshDeferred();
+            })));
+            stack.Children.Add(UI.Row("Kilobyte", UI.Picker([
+                (ByteBase.Decimal, "1000 bytes (KB)"),
+                (ByteBase.Binary, "1024 bytes (KiB)"),
+            ], settings.TaskbarByteBase, v =>
+            {
+                settings.TaskbarByteBase = v;
+                Save();
+                TaskbarMonitor.RefreshDeferred();
+            })));
+            stack.Children.Add(UI.Caption("The readout widens by itself to fit the larger text, and the task buttons give up exactly that much room. NetBalancer uses 1000 bytes per kilobyte; choose 1024 for the Windows convention.").Pad(0, 8));
+            stack.Children.Add(UI.Caption("The two-line readout takes its own space in the taskbar and replaces the notification icon while visible; the icon returns as soon as the readout is hidden. Click it for Network Usage, right-click for the full menu, drag it up for the Quick Wheel, or drop files on it to open the drag wheel. Scroll over the wheel, or use the Shift/Ctrl/Alt pills above it, to switch Convert, Tools and Actions.").Pad(0, 4));
+
             Section(stack, "History");
             stack.Children.Add(UI.Caption($"Adawat records upload and download totals while it is running. History starts {NetworkMonitor.TrackingSince.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}; usage before that date cannot be recovered."));
             var open = UI.Button("Open Network Usage\u2026", NetworkWindow.Present);
@@ -277,11 +313,16 @@ public static class SettingsWindow
                 settings.ConfirmClipboardDelete = defaults.ConfirmClipboardDelete; settings.ConfirmNoteDelete = defaults.ConfirmNoteDelete;
                 settings.ClipboardTextLimit = defaults.ClipboardTextLimit; settings.ClipboardImageLimit = defaults.ClipboardImageLimit;
                 settings.NetworkAdapterId = defaults.NetworkAdapterId;
+                settings.ShowTaskbarMonitor = defaults.ShowTaskbarMonitor;
+                settings.TaskbarReadoutFontSize = defaults.TaskbarReadoutFontSize;
+                settings.TaskbarRateUnit = defaults.TaskbarRateUnit;
+                settings.TaskbarByteBase = defaults.TaskbarByteBase;
                 settings.CompressPreset = defaults.CompressPreset; settings.VideoQuality = defaults.VideoQuality;
                 Theme.Apply(settings.Theme, settings.ThemeMode);
                 UI.InstallThemeResources();
                 UI.RefreshOpenWindows();
                 Save();
+                TaskbarMonitor.Refresh();
                 // Reopen after this window has fully closed; reopening inside the click handler races the close.
                 window.Closed += (_, _) => Present();
                 window.CloseOnce();

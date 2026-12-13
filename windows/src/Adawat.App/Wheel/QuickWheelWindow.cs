@@ -38,6 +38,16 @@ public static class QuickWheel
         });
     }
 
+    /// <summary>Shows the quick wheel at a screen point without going through the hotkey.</summary>
+    public static void ShowAt(Point screenPixels)
+    {
+        Application.Current.Dispatcher.Invoke(() =>
+        {
+            _instance ??= new QuickWheelWindow();
+            _instance.ShowWheel(screenPixels);
+        });
+    }
+
     public static void Close() => _instance?.HideWheel();
 }
 
@@ -227,9 +237,7 @@ public sealed class QuickWheelWindow : Window
 
     private void Place(Point screenPixels)
     {
-        var source = PresentationSource.FromVisual(this);
-        var toDevice = source?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
-        var scale = toDevice.M11 <= 0 ? 1 : toDevice.M11;
+        var scale = WheelGeometry.Scale(this);
         var screen = Native.WorkArea((int)screenPixels.X, (int)screenPixels.Y);
         var size = WheelGeometry.Size * scale;
         var x = Math.Clamp(screenPixels.X - size / 2, screen.Left, screen.Right - size);

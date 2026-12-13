@@ -30,6 +30,7 @@ public readonly record struct DailyUsage(DateTime Day, long Down, long Up);
 public static class NetworkMonitor
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan FastInterval = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan SaveEvery = TimeSpan.FromSeconds(20);
     private static readonly string FilePath = Path.Combine(Settings.Folder, "network.json");
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
@@ -37,7 +38,9 @@ public static class NetworkMonitor
     private static readonly object Gate = new();
     private static readonly object FileGate = new();
     private static readonly Dictionary<string, Counter> Last = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, List<Counter>> Recent = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, (double Down, double Up)> Rates = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Stopwatch Clock = Stopwatch.StartNew();
     private static int _sampling;
 
     // The last adapter read, shared by every caller. Enumerating interfaces and asking each one
@@ -49,6 +52,7 @@ public static class NetworkMonitor
     private static Timer? _timer;
     private static DateTime _lastSave = DateTime.MinValue;
     private static bool _dirty;
+    private static volatile bool _fast;
 
     /// <summary>Raised on the sampling thread after every read; windows marshal it to the UI thread.</summary>
     public static event Action? Sampled;
@@ -127,7 +131,23 @@ public static class NetworkMonitor
         if (_timer != null) return;
         lock (Gate) EnsureLoadedLocked();
         Sample();
-        _timer = new Timer(_ => Sample(), null, Interval, Interval);
+        var interval = _fast ? FastInterval : Interval;
+        _timer = new Timer(_ => Sample(), null, interval, interval);
+    }
+
+    /// <summary>
+    /// The taskbar readout looks much better with a short interval: the totals are the same, only
+    /// the rate window is shorter. Two samples a second match what NetBalancer shows. The rest of
+    /// the app stays at three seconds.
+    /// </summary>
+    public static void SetFastSampling(bool fast)
+    {
+        if (_fast == fast) return;
+        _fast = fast;
+        var timer = _timer;
+        if (timer is null) return;
+        var interval = fast ? FastInterval : Interval;
+        try { timer.Change(interval, interval); } catch (ObjectDisposedException) { }
     }
 
     /// <summary>Stops the sampler and flushes pending totals.</summary>
@@ -187,24 +207,38 @@ public static class NetworkMonitor
         {
             var rows = ReadRows();
             _rowsCache = rows;
-            var now = DateTime.Now;
-            var dayKey = Key(now);
+            var now = Clock.Elapsed.TotalSeconds;
+            var dayKey = Key(DateTime.Now);
             var due = false;
             lock (Gate)
             {
                 EnsureLoadedLocked();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var row in rows)
                 {
-                    if (row.Hidden) continue;
+                    seen.Add(row.Id);
+
+                    // A disconnected or hidden adapter has no counters to read. Keeping its last
+                    // rate on screen would show traffic for a link that is gone; dropping the
+                    // baseline also stops the next connection from claiming the whole gap.
+                    if (row.Hidden || !row.Connected)
+                    {
+                        Rates[row.Id] = (0, 0);
+                        Last.Remove(row.Id);
+                        Recent.Remove(row.Id);
+                        continue;
+                    }
+
                     var current = new Counter(row.InOctets, row.OutOctets, now);
                     if (!Last.TryGetValue(row.Id, out var previous))
                     {
                         // The first read is only a baseline: the bytes since boot are not ours to claim.
                         Last[row.Id] = current;
+                        Recent[row.Id] = [current];
                         continue;
                     }
 
-                    var seconds = (now - previous.At).TotalSeconds;
+                    var seconds = now - previous.At;
                     if (seconds <= 0)
                     {
                         Last[row.Id] = current;
@@ -215,9 +249,38 @@ public static class NetworkMonitor
                     var up = row.OutOctets >= previous.Out ? row.OutOctets - previous.Out : row.OutOctets;
                     Last[row.Id] = current;
 
+                    // Keep a short history so the displayed rate spans about a second. Wireless
+                    // drivers often update their counters once a second; with a 500 ms timer that
+                    // produced an alternating 0 then double reading. Totals still use the plain
+                    // consecutive delta so nothing is counted twice.
+                    if (!Recent.TryGetValue(row.Id, out var history))
+                    {
+                        history = [];
+                        Recent[row.Id] = history;
+                    }
+                    history.Add(current);
+                    while (history.Count > 2 && now - history[0].At > 2.5) history.RemoveAt(0);
+
+                    var anchor = previous;
+                    foreach (var sample in history)
+                    {
+                        if (now - sample.At < 0.9) break;
+                        anchor = sample;
+                    }
+                    var window = now - anchor.At;
+                    var rateDown = down;
+                    var rateUp = up;
+                    var rateSeconds = seconds;
+                    if (window >= 0.9 && row.InOctets >= anchor.In && row.OutOctets >= anchor.Out)
+                    {
+                        rateDown = row.InOctets - anchor.In;
+                        rateUp = row.OutOctets - anchor.Out;
+                        rateSeconds = window;
+                    }
+
                     if (down == 0 && up == 0)
                     {
-                        Rates[row.Id] = (0, 0);
+                        Rates[row.Id] = (rateDown / rateSeconds, rateUp / rateSeconds);
                         continue;
                     }
 
@@ -225,11 +288,18 @@ public static class NetworkMonitor
                     var day = adapter.Days.TryGetValue(dayKey, out var entry) ? entry : adapter.Days[dayKey] = new StoredDay();
                     day.Down += (long)down;
                     day.Up += (long)up;
-                    Rates[row.Id] = (down / seconds, up / seconds);
+                    Rates[row.Id] = (rateDown / rateSeconds, rateUp / rateSeconds);
                     _dirty = true;
                 }
 
-                if (_dirty && now - _lastSave >= SaveEvery) due = true;
+                foreach (var id in Rates.Keys.Where(id => !seen.Contains(id)).ToList()) Rates.Remove(id);
+                foreach (var id in Last.Keys.Where(id => !seen.Contains(id)).ToList())
+                {
+                    Last.Remove(id);
+                    Recent.Remove(id);
+                }
+
+                if (_dirty && DateTime.Now - _lastSave >= SaveEvery) due = true;
             }
             // Writing the file is deliberately outside Gate: while it runs, the window must still
             // be able to read its totals without waiting for the disk.
@@ -443,7 +513,7 @@ public static class NetworkMonitor
 
     private readonly record struct Row(string Id, string Alias, string Description, bool Connected, long LinkSpeed, ulong InOctets, ulong OutOctets, bool Hidden, bool Gateway);
 
-    private readonly record struct Counter(ulong In, ulong Out, DateTime At);
+    private readonly record struct Counter(ulong In, ulong Out, double At);
 
     private sealed class Store
     {
