@@ -12,7 +12,24 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Adawat.Core\Adawat.Core.csproj" />
-    <PackageReference Include="H.NotifyIcon.Wpf" Version="2.4.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Vendored because NuGet is unreachable on the target machine. The helper only uses the
+         CPU/GPU sensor sources; the library is loaded in the elevated process, never in the UI. -->
+    <Reference Include="LibreHardwareMonitorLib">
+      <HintPath>..\..\lib\LibreHardwareMonitor\LibreHardwareMonitorLib.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\lib\LibreHardwareMonitor\HidSharp.dll" Link="HidSharp.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\lib\LibreHardwareMonitor\System.Management.dll" Link="System.Management.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\lib\LibreHardwareMonitor\System.IO.Ports.dll" Link="System.IO.Ports.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\lib\LibreHardwareMonitor\LICENSE" Link="Licenses\LibreHardwareMonitor-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\PresentMon.exe" Link="PresentMon.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\PresentMon-LICENSE.txt" Link="Licenses\PresentMon-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\PawnIO_setup.exe" Link="PawnIO_setup.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\PawnIO-LICENSE.txt" Link="Licenses\PawnIO-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="..\..\assets\Adawat.ico" Link="Assets\Adawat.ico" />

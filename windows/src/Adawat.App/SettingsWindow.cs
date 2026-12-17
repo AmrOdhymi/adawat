@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Adawat.Core;
 using Microsoft.Win32;
 
@@ -14,10 +15,12 @@ public static class SettingsWindow
 {
     private static ToolWindow? _open;
 
-    public static void Present()
+    public static void Present() => Present(0);
+
+    public static void Present(int page)
     {
         if (_open != null) { WindowLifecycle.ActivateIfOpen(_open); return; }
-        _open = Make();
+        _open = Make(page);
         _open.Closed += (_, _) => _open = null;
         _open.Present();
     }
@@ -38,6 +41,8 @@ public static class SettingsWindow
             ("Appearance", "\uE790"),
             ("Shortcuts", "\uE765"),
             ("Tools", "\uE90F"),
+            ("Taskbar", "\uE7F4"),
+            ("Alerts", "\uE7BA"),
             ("Network", "\uE968"),
             ("Results", "\uE8A5"),
             ("Compression", "\uE7C3"),
@@ -72,9 +77,11 @@ public static class SettingsWindow
                 0 => Appearance(),
                 1 => Shortcuts(),
                 2 => Tools(),
-                3 => Network(),
-                4 => Results(),
-                5 => Compression(),
+                3 => Taskbar(),
+                4 => Alerts(),
+                5 => Network(),
+                6 => Results(),
+                7 => Compression(),
                 _ => General(),
             };
             host.ScrollToTop();
@@ -185,35 +192,193 @@ public static class SettingsWindow
                 ("documents", "Document Viewer"),
                 ("screen_text", "Extract Text (OCR)"),
             ];
+            var ocrOptions = new StackPanel
+            {
+                Visibility = settings.IsQuickToolEnabled("screen_text") ? Visibility.Visible : Visibility.Collapsed,
+            };
             foreach (var (id, name) in quickTools)
             {
-                stack.Children.Add(UI.Check(name, settings.IsQuickToolEnabled(id), v => { settings.SetQuickToolEnabled(id, v); Save(); }).Pad(0, 3));
+                var toolId = id;
+                stack.Children.Add(UI.Check(name, settings.IsQuickToolEnabled(toolId), v =>
+                {
+                    settings.SetQuickToolEnabled(toolId, v);
+                    Save();
+                    if (toolId == "screen_text")
+                        ocrOptions.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
+                }).Pad(0, 3));
             }
 
-            Section(stack, "Text extraction");
+            Section(ocrOptions, "Text extraction");
             var ocrLangs = new List<(string Value, string Title)> { ("auto", "Auto (All)") };
             foreach (var l in ScreenTextExtractor.GetInstalledLanguages())
             {
                 ocrLangs.Add((l.Tag, l.DisplayName));
             }
-            stack.Children.Add(UI.Row("OCR Language", UI.Picker(ocrLangs, settings.OcrLanguage ?? "auto", v => { settings.OcrLanguage = v; Save(); })));
+            ocrOptions.Children.Add(UI.Row("OCR Language", UI.Picker(ocrLangs, settings.OcrLanguage ?? "auto", v => { settings.OcrLanguage = v; Save(); })));
+            stack.Children.Add(ocrOptions);
             return stack;
         }
 
-        StackPanel Network()
+        StackPanel Taskbar()
         {
             var stack = new StackPanel();
-            Section(stack, "Adapter");
-            stack.Children.Add(UI.Row("Monitor", UI.Picker(NetworkMonitor.AdapterChoices(), settings.NetworkAdapterId, v => { settings.NetworkAdapterId = v; Save(); })));
-            stack.Children.Add(UI.Caption("Automatic follows the connection Windows is using right now. Pick a specific adapter to keep its totals in view even when another connection is active.").Pad(0, 8));
-
-            Section(stack, "Taskbar");
-            stack.Children.Add(UI.Check("Show upload and download speeds inside the taskbar", settings.ShowTaskbarMonitor, v =>
+            Section(stack, "Layout");
+            StackPanel? focusOptions = null;
+            stack.Children.Add(UI.Row("Strip layout", UI.Segmented([
+                (TaskbarLayout.UnifiedDock, "Unified Dock"),
+                (TaskbarLayout.GlyphPills, "Glyph Pills"),
+                (TaskbarLayout.SmartFocus, "Smart Focus Slot"),
+            ], settings.TaskbarLayout, v =>
             {
-                settings.ShowTaskbarMonitor = v;
+                settings.TaskbarLayout = v;
                 Save();
-                TaskbarMonitor.Refresh();
-            }).Pad(0, 6));
+                TaskbarMonitor.RefreshDeferred();
+                if (focusOptions is not null)
+                    focusOptions.Visibility = v == TaskbarLayout.SmartFocus ? Visibility.Visible : Visibility.Collapsed;
+            })));
+            stack.Children.Add(UI.Caption("Unified Dock (default) merges CPU, memory, GPU, FPS and disk into one five-column capsule beside compact network and music capsules. Glyph Pills replaces sensor names with small icons and keeps values visible. Both scroll the sensor area horizontally with the mouse wheel, drag, or the slim bar that appears when space is tight, so a narrow taskbar never cuts off a sensor; network and music stay outside and fold into ⋯ only as a last resort. Smart Focus Slot shows one sensor, highlights the most notable one, and opens a 2×3 detail panel on hover or click.").Pad(0, 8));
+
+            focusOptions = new StackPanel
+            {
+                Visibility = settings.TaskbarLayout == TaskbarLayout.SmartFocus ? Visibility.Visible : Visibility.Collapsed,
+            };
+            Section(focusOptions, "Smart Focus Slot");
+            focusOptions.Children.Add(UI.Check("Auto-rotate every 4 seconds", settings.TaskbarFocusRotate, v =>
+            {
+                settings.TaskbarFocusRotate = v;
+                Save();
+                TaskbarMonitor.RefreshDeferred();
+            }).Pad(0, 3));
+            focusOptions.Children.Add(UI.Row("Primary sensor", UI.Picker([
+                (SmartFocusSensor.Cpu, "CPU"),
+                (SmartFocusSensor.Ram, "Memory"),
+                (SmartFocusSensor.Gpu, "GPU"),
+                (SmartFocusSensor.Fps, "FPS"),
+                (SmartFocusSensor.Storage, "Storage"),
+            ], settings.TaskbarFocusSensor, v =>
+            {
+                settings.TaskbarFocusSensor = v;
+                Save();
+                TaskbarMonitor.RefreshDeferred();
+            })));
+            focusOptions.Children.Add(UI.Caption("The primary sensor is always the anchor. With auto-rotate on it appears first, then the slot cycles through the other enabled sensors and jumps to whichever sensor is running hottest; click the slot to cycle and pin a sensor, right-click to resume auto from the primary. Turn auto-rotate off to keep the primary visible all the time: clicking still opens the detail panel but never switches sensors. If the primary sensor is turned off under Widgets, the first enabled sensor takes its place.").Pad(0, 8));
+            stack.Children.Add(focusOptions);
+
+            Section(stack, "Widgets");
+            stack.Children.Add(UI.Check("Network speeds", settings.TaskbarNetwork, v =>
+            {
+                settings.TaskbarNetwork = v;
+                Save();
+                TaskbarMonitor.RefreshDeferred();
+            }).Pad(0, 3));
+            stack.Children.Add(UI.Check("Music player with quick transport", settings.TaskbarMusic, v =>
+            {
+                settings.TaskbarMusic = v;
+                Save();
+                TaskbarMonitor.RefreshDeferred();
+            }).Pad(0, 3));
+            stack.Children.Add(UI.Check("CPU", settings.TaskbarCpu, v =>
+            {
+                settings.TaskbarCpu = v;
+                Save();
+                TaskbarMonitor.RefreshDeferred();
+            }).Pad(0, 3));
+            StackPanel? ramOptions = null;
+            stack.Children.Add(UI.Check("Memory", settings.TaskbarRam, v =>
+            {
+                settings.TaskbarRam = v;
+                Save();
+                TaskbarMonitor.RefreshDeferred();
+                if (ramOptions is not null)
+                    ramOptions.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
+            }).Pad(0, 3));
+            ramOptions = new StackPanel { Visibility = settings.TaskbarRam ? Visibility.Visible : Visibility.Collapsed };
+            ramOptions.Children.Add(UI.Row("Memory readout", UI.Segmented([
+                (TaskbarRamMode.Percent, "Percent"),
+                (TaskbarRamMode.UsedGb, "Used GB"),
+                (TaskbarRamMode.FreeGb, "Free GB"),
+            ], settings.TaskbarRamMode, v =>
+            {
+                settings.TaskbarRamMode = v;
+                Save();
+                TaskbarMonitor.RefreshDeferred();
+                SensorOverlay.Refresh();
+            })));
+            ramOptions.Children.Add(UI.Caption("Percent shows the share used. Used and Free show gigabytes with one decimal; Glyph Pills abbreviates the GB value to fit its narrow capsule, and the tooltip always lists used, free, total and percent.").Pad(0, 8));
+            stack.Children.Add(ramOptions);
+            stack.Children.Add(UI.Check("GPU", settings.TaskbarGpu, v =>
+            {
+                settings.TaskbarGpu = v;
+                Save();
+                TaskbarMonitor.RefreshDeferred();
+            }).Pad(0, 3));
+            stack.Children.Add(UI.Check("FPS", settings.TaskbarFps, v =>
+            {
+                settings.TaskbarFps = v;
+                Save();
+                SensorBridge.SyncFps();
+                TaskbarMonitor.RefreshDeferred();
+            }).Pad(0, 3));
+            StackPanel? storageOptions = null;
+            stack.Children.Add(UI.Check("Storage read/write", settings.TaskbarStorage, v =>
+            {
+                settings.TaskbarStorage = v;
+                Save();
+                TaskbarMonitor.RefreshDeferred();
+                SensorOverlay.Refresh();
+                if (storageOptions is not null)
+                    storageOptions.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
+            }).Pad(0, 3));
+            storageOptions = new StackPanel { Visibility = settings.TaskbarStorage ? Visibility.Visible : Visibility.Collapsed };
+            var drives = StorageMonitor.Volumes();
+            var driveOptions = new List<(string Value, string Title)>();
+            foreach (var drive in drives)
+            {
+                var parts = new List<string>
+                {
+                    $"{drive.Id}  {NetworkFormat.Bytes(drive.Total, settings.TaskbarByteBase)} total",
+                    $"{NetworkFormat.Bytes(drive.Free, settings.TaskbarByteBase)} free",
+                };
+                if (!string.IsNullOrWhiteSpace(drive.Label)) parts.Add(drive.Label);
+                if (drive.Removable) parts.Add("removable");
+                if (!string.IsNullOrWhiteSpace(drive.Device))
+                    parts.Add(drive.Device.Length <= 24 ? drive.Device : drive.Device[..23] + "…");
+                driveOptions.Add((drive.Id, string.Join("  ·  ", parts)));
+            }
+            foreach (var disk in StorageMonitor.PhysicalVolumes())
+            {
+                var parts = string.Join(" + ", disk.Parts);
+                var model = string.IsNullOrWhiteSpace(disk.Label) ? "Physical disk" : disk.Label;
+                driveOptions.Add((disk.Id,
+                    $"Whole disk  ·  {model}  ·  {parts}  ·  {NetworkFormat.Bytes(disk.Total, settings.TaskbarByteBase)} total  ·  {NetworkFormat.Bytes(disk.Free, settings.TaskbarByteBase)} free"));
+            }
+            if (drives.Count > 0)
+            {
+                var allTotal = drives.Sum(drive => drive.Total);
+                var allFree = drives.Sum(drive => drive.Free);
+                driveOptions.Add((StorageMonitor.AllVolumesId,
+                    $"All drives  ·  {NetworkFormat.Bytes(allTotal, settings.TaskbarByteBase)} total  ·  {NetworkFormat.Bytes(allFree, settings.TaskbarByteBase)} free  ·  {drives.Count} drives"));
+            }
+            if (driveOptions.Count == 0) driveOptions.Add(("", "No storage drive found"));
+            string TitleFor(string value) =>
+                driveOptions.FirstOrDefault(o => o.Value == value).Title ?? driveOptions[0].Title;
+            ComboBox? drivePicker = null;
+            drivePicker = UI.Picker(driveOptions, settings.StorageVolumeId, v =>
+            {
+                settings.StorageVolumeId = v;
+                Save();
+                if (drivePicker is not null) drivePicker.ToolTip = TitleFor(v);
+                TaskbarMonitor.RefreshDeferred();
+                SensorOverlay.Refresh();
+            });
+            drivePicker.MaxWidth = 380;
+            drivePicker.ToolTip = TitleFor(settings.StorageVolumeId is { Length: > 0 } chosen ? chosen : drives.Count > 0 ? drives[0].Id : "");
+            storageOptions.Children.Add(UI.Row("Storage drive", drivePicker));
+            storageOptions.Children.Add(UI.Caption("Storage shows the live read/write pair in megabytes per second, read above write (R 12.3M / W 3.2M), for the chosen volume, a whole physical disk, or all drives combined as one sum, in both the taskbar strip and the overlay. The list covers every ready volume: internal and external hard disks, USB flash drives and memory cards, each with its model, full capacity and free space. When one physical disk holds several ready volumes, a Whole disk entry (for example the full NVMe, or the second hard drive) adds their capacity and read/write rates together and shows NVMe, SSD or DISK on the capsule. The tooltip lists the exact MB/s rates plus used, free and total capacity; the value turns accent when the selection passes 90% used. When the strip runs out of room the sensor capsule scrolls horizontally instead of dropping a sensor.").Pad(0, 8));
+            stack.Children.Add(storageOptions);
+            stack.Children.Add(UI.Caption("Hide every widget and the accent dot stays on its own: click it for this menu, drag it up for the Quick Wheel, or drop files on it. In Unified Dock and Glyph Pills the sensor area becomes a horizontal scroll viewport when space is tight — wheel over it, drag it, or use the slim bar at its bottom — while network and music fold into ⋯ only when even the minimum sensor viewport cannot fit. The reserved taskbar width never grows.").Pad(0, 8));
+
+            Section(stack, "Readout");
             stack.Children.Add(UI.Row("Text size", UI.Slider(8, 13, settings.TaskbarReadoutFontSize, v =>
             {
                 settings.TaskbarReadoutFontSize = v;
@@ -240,8 +405,203 @@ public static class SettingsWindow
                 Save();
                 TaskbarMonitor.RefreshDeferred();
             })));
-            stack.Children.Add(UI.Caption("The readout widens by itself to fit the larger text, and the task buttons give up exactly that much room. NetBalancer uses 1000 bytes per kilobyte; choose 1024 for the Windows convention.").Pad(0, 8));
-            stack.Children.Add(UI.Caption("The two-line readout takes its own space in the taskbar and replaces the notification icon while visible; the icon returns as soon as the readout is hidden. Click it for Network Usage, right-click for the full menu, drag it up for the Quick Wheel, or drop files on it to open the drag wheel. Scroll over the wheel, or use the Shift/Ctrl/Alt pills above it, to switch Convert, Tools and Actions.").Pad(0, 4));
+            stack.Children.Add(UI.Caption("The two-line network readout widens by itself to fit the larger text, and the task buttons give up exactly that much room. NetBalancer uses 1000 bytes per kilobyte; choose 1024 for the Windows convention.").Pad(0, 8));
+            stack.Children.Add(UI.Caption("The strip lives inside the taskbar and is the app's only entrance: there is no notification-area icon. It stays on the tray side, so hiding another deskband such as NetBalancer does not move it. Click any capsule to open its window, right-click the dot for the full menu, drag the dot up for the Quick Wheel, or drop files on the strip to open the drag wheel.").Pad(0, 4));
+
+            Section(stack, "Sensor overlay");
+            var overlaySensors = new StackPanel
+            {
+                Margin = new Thickness(18, 2, 0, 2),
+                Visibility = settings.SensorOverlayEnabled ? Visibility.Visible : Visibility.Collapsed,
+            };
+            stack.Children.Add(UI.Check("Show always-on-top sensor overlay", settings.SensorOverlayEnabled, v =>
+            {
+                settings.SensorOverlayEnabled = v;
+                Save();
+                overlaySensors.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
+                SensorBridge.SyncFps();
+                SensorOverlay.Refresh();
+            }).Pad(0, 3));
+            foreach (var info in OverlayWidgets.All)
+            {
+                var widget = info;
+                overlaySensors.Children.Add(UI.Check(widget.Label, widget.IsEnabled(settings), v =>
+                {
+                    widget.SetEnabled(settings, v);
+                    Save();
+                    if (widget.Id == "fps") SensorBridge.SyncFps();
+                    SensorOverlay.Refresh();
+                }).Pad(0, 3));
+            }
+            stack.Children.Add(overlaySensors);
+            stack.Children.Add(UI.Caption("A compact, semi-transparent HUD that stays above other windows and borderless fullscreen games without taking focus when it opens. Drag it anywhere; right-click it to hide it, reset its position, undo fullscreen compatibility fixes, or return to this page. Every widget starts selected, and any widget added to Adawat later appears here automatically. Temperature and FPS need the sensor helper below; without it the overlay shows load percentages and —. Memory follows the Memory readout choice above; Storage follows the Storage drive choice above. Fullscreen support is a permanent feature, not an option: Adawat keeps its plate topmost, keeps GTA V in its native Borderless mode in settings.xml (one-time .adawat-backup), and when any Direct3D program is detected in exclusive fullscreen it adds Windows' DXMAXIMIZEDWINDOWEDMODE compatibility flag for that executable so its next launch opens as a borderless window. Reopen a game once after Adawat marks it. No injection or game-process hooking is used; the right-click menu can undo the compatibility flags Adawat added.").Pad(0, 8));
+
+            Section(stack, "Temperature and FPS (administrator)");
+            var sensorStatus = UI.Text("", 11.5, FontWeights.Normal, Theme.Muted, wrap: true);
+            sensorStatus.Margin = new Thickness(0, 0, 0, 8);
+            var sensorActions = new StackPanel { Orientation = Orientation.Horizontal };
+
+            var sensorState = -1;
+
+            void RefreshSensors()
+            {
+                var text = SensorHelper.Stopping
+                    ? "Helper: stopping…"
+                    : SensorHelper.Starting
+                        ? "Helper: starting…"
+                        : SensorBridge.Describe();
+                if (!string.IsNullOrWhiteSpace(SensorHelper.LastError))
+                    text += " · " + SensorHelper.LastError;
+                sensorStatus.Text = text;
+
+                var state = SensorHelper.Stopping ? 3 : SensorBridge.Connected ? 2 : SensorHelper.Starting ? 1 : 0;
+                if (sensorState == state) return;
+                sensorState = state;
+
+                sensorActions.Children.Clear();
+                if (state == 2)
+                {
+                    sensorActions.Children.Add(UI.Button("Disable", () =>
+                    {
+                        SensorHelper.Disable();
+                        RefreshSensors();
+                    }));
+                }
+                else if (state == 1)
+                {
+                    var busy = UI.Button("Starting…", () => { }, primary: true, icon: "\uE7EF");
+                    busy.IsEnabled = false;
+                    sensorActions.Children.Add(busy);
+                }
+                else if (state == 3)
+                {
+                    var busy = UI.Button("Stopping…", () => { });
+                    busy.IsEnabled = false;
+                    sensorActions.Children.Add(busy);
+                }
+                else
+                {
+                    sensorActions.Children.Add(UI.Button("Enable temperature & FPS\u2026", () =>
+                    {
+                        SensorHelper.Enable();
+                        RefreshSensors();
+                    }, primary: true, icon: "\uE7EF"));
+                }
+            }
+
+            stack.Children.Add(sensorStatus);
+            stack.Children.Add(sensorActions);
+            stack.Children.Add(UI.Caption("Adawat stays unelevated. Enabling starts a small helper once (Windows asks for administrator), installs the signed PawnIO sensor driver if it is missing, and registers a logon task so later starts are silent. The helper reads CPU and GPU temperatures and runs PresentMon for the foreground app's frame rate, including browsers that present from a helper process.").Pad(0, 8));
+            stack.Children.Add(UI.Caption("Without the helper the capsules keep load percentages and FPS shows —. Disable stops the helper and removes the logon task.").Pad(0, 4));
+
+            var sensorTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            sensorTimer.Tick += (_, _) => RefreshSensors();
+            stack.Loaded += (_, _) => { RefreshSensors(); sensorTimer.Start(); };
+            stack.Unloaded += (_, _) => sensorTimer.Stop();
+            RefreshSensors();
+            return stack;
+        }
+
+        StackPanel Alerts()
+        {
+            var stack = new StackPanel();
+            var alertsBody = new StackPanel
+            {
+                Visibility = settings.AlertsEnabled ? Visibility.Visible : Visibility.Collapsed,
+            };
+
+            void Metric(
+                string title,
+                string condition,
+                bool enabled,
+                Action<bool> setEnabled,
+                double value,
+                double min,
+                double max,
+                double step,
+                double reset,
+                Func<double, string> format,
+                Action<double> setLimit)
+            {
+                var block = new StackPanel { Margin = new Thickness(0, 2, 0, 8) };
+                StackPanel? controls = null;
+                alertsBody.Children.Add(block);
+                var check = UI.Check(title, enabled, v =>
+                {
+                    setEnabled(v);
+                    Save();
+                    if (controls is null) return;
+                    controls.IsEnabled = v;
+                    controls.Opacity = v ? 1 : 0.42;
+                });
+                block.Children.Add(check.Pad(0, 3));
+                controls = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Margin = new Thickness(18, 0, 0, 2),
+                    IsEnabled = enabled,
+                    Opacity = enabled ? 1 : 0.42,
+                };
+                controls.Children.Add(UI.Text(condition, 12, color: Theme.Muted));
+                var slider = UI.Slider(min, max, value, v => { setLimit(v); Save(); }, format, reset, width: 130, step: step);
+                slider.Margin = new Thickness(10, 0, 0, 0);
+                controls.Children.Add(slider);
+                block.Children.Add(controls);
+            }
+
+            Section(stack, "Threshold alerts");
+            stack.Children.Add(UI.Check("Show Adawat alerts at the top of the screen", settings.AlertsEnabled, v =>
+            {
+                settings.AlertsEnabled = v;
+                Save();
+                alertsBody.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
+            }).Pad(0, 3));
+            var test = UI.Button("Test alert", AlertNotifier.ShowTest, icon: "\uE7BA");
+            test.HorizontalAlignment = HorizontalAlignment.Left;
+            test.Margin = new Thickness(0, 8, 0, 6);
+            stack.Children.Add(test);
+            stack.Children.Add(UI.Caption("Alerts use Adawat's own top-centre notification card: it appears above other windows without taking focus, stays for six seconds, pauses while the pointer is over it, and dismisses on click. A limit must stay crossed for 2 seconds before an alert appears; each sensor repeats at most every 5 minutes and only re-arms after the reading recovers by a small margin. Missing readings are ignored.").Pad(0, 4));
+
+            Section(alertsBody, "Temperatures");
+            Metric("CPU temperature", "Alert when above", settings.AlertCpuTemp, v => settings.AlertCpuTemp = v,
+                settings.AlertCpuTempLimit, 40, 110, 1, 85, v => $"{v:0} °C", v => settings.AlertCpuTempLimit = v);
+            Metric("GPU temperature", "Alert when above", settings.AlertGpuTemp, v => settings.AlertGpuTemp = v,
+                settings.AlertGpuTempLimit, 40, 110, 1, 85, v => $"{v:0} °C", v => settings.AlertGpuTempLimit = v);
+            alertsBody.Children.Add(UI.Caption("Temperature alerts need Temperature and FPS enabled on the Taskbar page (sensor helper). Without live readings they stay silent.").Pad(0, 4));
+
+            Section(alertsBody, "Load and memory");
+            Metric("CPU load", "Alert when above", settings.AlertCpuLoad, v => settings.AlertCpuLoad = v,
+                settings.AlertCpuLoadLimit, 50, 100, 1, 95, v => $"{v:0}%", v => settings.AlertCpuLoadLimit = v);
+            Metric("GPU load", "Alert when above", settings.AlertGpuLoad, v => settings.AlertGpuLoad = v,
+                settings.AlertGpuLoadLimit, 50, 100, 1, 95, v => $"{v:0}%", v => settings.AlertGpuLoadLimit = v);
+            Metric("Memory used", "Alert when above", settings.AlertRamUsed, v => settings.AlertRamUsed = v,
+                settings.AlertRamUsedLimit, 50, 99, 1, 90, v => $"{v:0}%", v => settings.AlertRamUsedLimit = v);
+            Metric("Memory free", "Alert when below", settings.AlertRamFree, v => settings.AlertRamFree = v,
+                settings.AlertRamFreeLimit, 0.5, 64, 0.5, 1.0, v => $"{v:0.0} GB", v => settings.AlertRamFreeLimit = v);
+
+            Section(alertsBody, "Storage");
+            Metric("Storage used", "Alert when above", settings.AlertStorageUsed, v => settings.AlertStorageUsed = v,
+                settings.AlertStorageUsedLimit, 50, 99, 1, 90, v => $"{v:0}%", v => settings.AlertStorageUsedLimit = v);
+            Metric("Storage free", "Alert when below", settings.AlertStorageFree, v => settings.AlertStorageFree = v,
+                settings.AlertStorageFreeLimit, 0.5, 1024, 0.5, 5.0, v => $"{v:0.0} GB", v => settings.AlertStorageFreeLimit = v);
+            alertsBody.Children.Add(UI.Caption("Storage alerts follow the Storage drive choice on the Taskbar page, including a whole physical disk and All drives combined as one total.").Pad(0, 4));
+
+            Section(alertsBody, "Frame rate");
+            Metric("Low frame rate", "Alert when below", settings.AlertLowFps, v => settings.AlertLowFps = v,
+                settings.AlertLowFpsLimit, 5, 120, 1, 30, v => $"{v:0} FPS", v => settings.AlertLowFpsLimit = v);
+            alertsBody.Children.Add(UI.Caption("Low FPS needs Temperature and FPS enabled on the Taskbar page and a foreground app that presents frames.").Pad(0, 4));
+            stack.Children.Add(alertsBody);
+            return stack;
+        }
+
+        StackPanel Network()
+        {
+            var stack = new StackPanel();
+            Section(stack, "Adapter");
+            stack.Children.Add(UI.Row("Monitor", UI.Picker(NetworkMonitor.AdapterChoices(), settings.NetworkAdapterId, v => { settings.NetworkAdapterId = v; Save(); })));
+            stack.Children.Add(UI.Caption("Automatic follows the connection Windows is using right now. Pick a specific adapter to keep its totals in view even when another connection is active.").Pad(0, 8));
+            stack.Children.Add(UI.Caption("The taskbar speed readout and its unit live on the Taskbar page.").Pad(0, 4));
 
             Section(stack, "History");
             stack.Children.Add(UI.Caption($"Adawat records upload and download totals while it is running. History starts {NetworkMonitor.TrackingSince.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}; usage before that date cannot be recovered."));
@@ -313,15 +673,52 @@ public static class SettingsWindow
                 settings.ConfirmClipboardDelete = defaults.ConfirmClipboardDelete; settings.ConfirmNoteDelete = defaults.ConfirmNoteDelete;
                 settings.ClipboardTextLimit = defaults.ClipboardTextLimit; settings.ClipboardImageLimit = defaults.ClipboardImageLimit;
                 settings.NetworkAdapterId = defaults.NetworkAdapterId;
-                settings.ShowTaskbarMonitor = defaults.ShowTaskbarMonitor;
+                settings.TaskbarNetwork = defaults.TaskbarNetwork;
+                settings.TaskbarMusic = defaults.TaskbarMusic;
+                settings.TaskbarCpu = defaults.TaskbarCpu;
+                settings.TaskbarGpu = defaults.TaskbarGpu;
+                settings.TaskbarFps = defaults.TaskbarFps;
+                settings.TaskbarRam = defaults.TaskbarRam;
+                settings.TaskbarStorage = defaults.TaskbarStorage;
+                settings.StorageVolumeId = defaults.StorageVolumeId;
+                settings.TaskbarRamMode = defaults.TaskbarRamMode;
+                settings.TaskbarLayout = defaults.TaskbarLayout;
+                settings.TaskbarFocusRotate = defaults.TaskbarFocusRotate;
+                settings.TaskbarFocusSensor = defaults.TaskbarFocusSensor;
                 settings.TaskbarReadoutFontSize = defaults.TaskbarReadoutFontSize;
                 settings.TaskbarRateUnit = defaults.TaskbarRateUnit;
                 settings.TaskbarByteBase = defaults.TaskbarByteBase;
+                settings.SensorOverlayEnabled = defaults.SensorOverlayEnabled;
+                foreach (var info in OverlayWidgets.All) info.SetEnabled(settings, info.IsEnabled(defaults));
+                settings.SensorOverlayLeft = defaults.SensorOverlayLeft;
+                settings.SensorOverlayTop = defaults.SensorOverlayTop;
+                settings.AlertsEnabled = defaults.AlertsEnabled;
+                settings.AlertCpuTemp = defaults.AlertCpuTemp;
+                settings.AlertCpuTempLimit = defaults.AlertCpuTempLimit;
+                settings.AlertGpuTemp = defaults.AlertGpuTemp;
+                settings.AlertGpuTempLimit = defaults.AlertGpuTempLimit;
+                settings.AlertCpuLoad = defaults.AlertCpuLoad;
+                settings.AlertCpuLoadLimit = defaults.AlertCpuLoadLimit;
+                settings.AlertGpuLoad = defaults.AlertGpuLoad;
+                settings.AlertGpuLoadLimit = defaults.AlertGpuLoadLimit;
+                settings.AlertRamUsed = defaults.AlertRamUsed;
+                settings.AlertRamUsedLimit = defaults.AlertRamUsedLimit;
+                settings.AlertRamFree = defaults.AlertRamFree;
+                settings.AlertRamFreeLimit = defaults.AlertRamFreeLimit;
+                settings.AlertStorageUsed = defaults.AlertStorageUsed;
+                settings.AlertStorageUsedLimit = defaults.AlertStorageUsedLimit;
+                settings.AlertStorageFree = defaults.AlertStorageFree;
+                settings.AlertStorageFreeLimit = defaults.AlertStorageFreeLimit;
+                settings.AlertLowFps = defaults.AlertLowFps;
+                settings.AlertLowFpsLimit = defaults.AlertLowFpsLimit;
                 settings.CompressPreset = defaults.CompressPreset; settings.VideoQuality = defaults.VideoQuality;
                 Theme.Apply(settings.Theme, settings.ThemeMode);
                 UI.InstallThemeResources();
                 UI.RefreshOpenWindows();
                 Save();
+                SensorBridge.SyncFps();
+                SensorOverlay.Refresh();
+                GameOverlayCompat.ApplyIfWanted();
                 TaskbarMonitor.Refresh();
                 // Reopen after this window has fully closed; reopening inside the click handler races the close.
                 window.Closed += (_, _) => Present();

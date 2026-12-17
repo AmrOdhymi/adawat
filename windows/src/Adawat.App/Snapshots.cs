@@ -8,8 +8,8 @@ namespace Adawat.App;
 /// Renders windows to PNG for checking builds and for the documentation, without showing them:
 ///   Adawat.exe --snapshot-window &lt;name|taskbar&gt; &lt;out.png&gt; [files…]
 ///   Adawat.exe --snapshot-wheel &lt;convert|tools|actions&gt; &lt;out.png&gt; &lt;files…&gt; [hovered index]
-///   Adawat.exe --snapshot-menu &lt;plain|monitor&gt; &lt;out.png&gt;
-///   Adawat.exe --snapshot-taskbar-live [seconds]   (installs the readout for a live screenshot)
+///   Adawat.exe --snapshot-menu &lt;name&gt; &lt;out.png&gt;   (the name is ignored; there is one menu)
+///   Adawat.exe --snapshot-taskbar-live [seconds]   (installs the strip for a live screenshot)
 /// </summary>
 public static class Snapshots
 {
@@ -32,12 +32,9 @@ public static class Snapshots
         {
             Theme.ApplyFromSettings();
             UI.InstallThemeResources();
-            var was = Core.Settings.Current.ShowTaskbarMonitor;
-            Core.Settings.Current.ShowTaskbarMonitor = true;
             TaskbarMonitor.Refresh();
             Pump(TimeSpan.FromSeconds(args.Length > 1 && double.TryParse(args[1], out var seconds) ? seconds : 5));
             TaskbarMonitor.Stop();
-            Core.Settings.Current.ShowTaskbarMonitor = was;
             return 0;
         }
         if (args.Length < 3) return 2;
@@ -50,12 +47,23 @@ public static class Snapshots
             var name = args[1];
             var files = args.Skip(3).Select(Path.GetFullPath).ToList();
             if (name == "taskbar") element = TaskbarMonitor.Preview();
+            else if (name == "taskbar-dock") element = TaskbarMonitor.Preview(Core.TaskbarLayout.UnifiedDock);
+            else if (name == "taskbar-dock-scrolled") element = TaskbarMonitor.Preview(Core.TaskbarLayout.UnifiedDock, 0.55);
+            else if (name == "taskbar-glyph") element = TaskbarMonitor.Preview(Core.TaskbarLayout.GlyphPills);
+            else if (name == "taskbar-glyph-scrolled") element = TaskbarMonitor.Preview(Core.TaskbarLayout.GlyphPills, 0.55);
+            else if (name == "taskbar-focus") element = TaskbarMonitor.Preview(Core.TaskbarLayout.SmartFocus);
+            else if (name == "taskbar-focus-panel") element = TaskbarMonitor.PreviewFocusPanel();
+            else if (name == "sensor-overlay") element = SensorOverlay.Preview();
+            else if (name == "alert-toast") element = AlertToast.Preview();
             else window = name switch
             {
                 "welcome0" or "welcome1" or "welcome2" or "welcome3" => WelcomeWindow.Make(name[^1] - '0'),
                 "settings" => SettingsWindow.Make(),
-                "settings-network" => SettingsWindow.Make(3),
+                "settings-taskbar" => SettingsWindow.Make(3),
+                "settings-alerts" => SettingsWindow.Make(4),
+                "settings-network" => SettingsWindow.Make(5),
                 "network" => NetworkWindow.Make(),
+                "music" => MusicWindow.Make(),
                 _ => ToolWindows.Make(name, files),
             };
             if (window == null && element == null) { Console.Error.WriteLine($"No window {name}. Known: {string.Join(" ", ToolWindows.Names)}"); return 2; }
@@ -69,9 +77,9 @@ public static class Snapshots
         }
         else if (args[0] == "--snapshot-menu")
         {
-            // Lays the shared tray/readout menu out without opening a popup window, so the labels
-            // can be checked for clipping the same way a user sees them.
-            var menu = Tray.AppMenu(monitorActive: args[1] == "monitor");
+            // Lays the shared menu out without opening a popup window, so the labels can be
+            // checked for clipping the same way a user sees them.
+            var menu = Tray.AppMenu();
             menu.ApplyTemplate();
             menu.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             menu.Arrange(new Rect(new Point(), menu.DesiredSize));

@@ -19,6 +19,15 @@ public enum AppThemeMode { Light, Dark }
 /// <summary>Unit the taskbar readout uses for the two speeds. Auto picks B, KB, MB or GB.</summary>
 public enum RateUnit { Auto, Bytes, Kilobytes, Megabytes }
 
+/// <summary>What the memory capsule shows: percentage, used gigabytes, or free gigabytes.</summary>
+public enum TaskbarRamMode { Percent, UsedGb, FreeGb }
+
+/// <summary>The arrangement of the taskbar widgets. The unified telemetry dock is the default and recommended one.</summary>
+public enum TaskbarLayout { UnifiedDock, GlyphPills, SmartFocus }
+
+/// <summary>The sensor Smart Focus Slot keeps in front: the fixed sensor when rotation is off, or the first sensor when it is on.</summary>
+public enum SmartFocusSensor { Cpu, Ram, Gpu, Fps, Storage }
+
 /// <summary>Whether a kilobyte is 1000 bytes (NetBalancer's convention) or 1024 (KiB).</summary>
 public enum ByteBase { Decimal, Binary }
 
@@ -49,8 +58,48 @@ public sealed class Settings
     /// <summary>Interface GUID whose traffic is shown. Empty means follow the active connection.</summary>
     public string NetworkAdapterId { get; set; } = "";
 
-    /// <summary>Shows the two-line upload/download readout inside the Windows taskbar.</summary>
-    public bool ShowTaskbarMonitor { get; set; }
+    /// <summary>The widgets shown inside the taskbar strip. The dot is always present.</summary>
+    public bool TaskbarNetwork { get; set; } = true;
+    public bool TaskbarMusic { get; set; } = true;
+    public bool TaskbarCpu { get; set; } = true;
+    public bool TaskbarGpu { get; set; }
+    public bool TaskbarFps { get; set; }
+    public bool TaskbarRam { get; set; } = true;
+
+    /// <summary>Read/write rates of one storage drive, or of every drive combined, chosen with <see cref="StorageVolumeId"/>.</summary>
+    public bool TaskbarStorage { get; set; } = true;
+
+    /// <summary>Drive letter to monitor, such as <c>C:</c>, <c>PHYS0</c> for one whole physical disk, or <c>ALL</c> for every volume combined. Empty follows the first volume.</summary>
+    public string StorageVolumeId { get; set; } = "";
+
+    /// <summary>Percent keeps the original capsule; the GB modes show used or free memory.</summary>
+    public TaskbarRamMode TaskbarRamMode { get; set; } = TaskbarRamMode.Percent;
+
+    /// <summary>The taskbar arrangement. UnifiedDock merges CPU/RAM/GPU/FPS into one capsule and is the default.</summary>
+    public TaskbarLayout TaskbarLayout { get; set; } = TaskbarLayout.UnifiedDock;
+
+    /// <summary>Whether Smart Focus Slot rotates through the enabled sensors every four seconds.</summary>
+    public bool TaskbarFocusRotate { get; set; } = true;
+
+    /// <summary>The primary Smart Focus sensor: shown constantly when rotation is off, and first when it is on.</summary>
+    public SmartFocusSensor TaskbarFocusSensor { get; set; } = SmartFocusSensor.Cpu;
+
+    /// <summary>True once the user enabled the elevated sensor helper. It starts at logon.</summary>
+    public bool TaskbarSensorsEnabled { get; set; }
+
+    /// <summary>The transparent always-on-top sensor overlay. Off until enabled from Settings.</summary>
+    public bool SensorOverlayEnabled { get; set; }
+    public bool SensorOverlayCpu { get; set; } = true;
+    public bool SensorOverlayRam { get; set; } = true;
+    public bool SensorOverlayGpu { get; set; } = true;
+    public bool SensorOverlayFps { get; set; } = true;
+    public bool SensorOverlayStorage { get; set; } = true;
+    public bool SensorOverlayNetwork { get; set; } = true;
+    public bool SensorOverlayMusic { get; set; } = true;
+
+    /// <summary>Last dragged overlay position in device-independent pixels; null puts it at the top-right.</summary>
+    public double? SensorOverlayLeft { get; set; }
+    public double? SensorOverlayTop { get; set; }
 
     /// <summary>Text size of the taskbar rates, in device-independent points. 8–13 fit the bar.</summary>
     public double TaskbarReadoutFontSize { get; set; } = 10.5;
@@ -96,6 +145,28 @@ public sealed class Settings
     public int CompressVideoMaxHeight { get; set; }
     public bool HasSeenWelcome { get; set; }
 
+    /// <summary>Whether Adawat's own floating alerts are allowed; each sensor has its own switch and limit below.</summary>
+    public bool AlertsEnabled { get; set; } = true;
+
+    public bool AlertCpuTemp { get; set; } = true;
+    public double AlertCpuTempLimit { get; set; } = 85;
+    public bool AlertGpuTemp { get; set; } = true;
+    public double AlertGpuTempLimit { get; set; } = 85;
+    public bool AlertCpuLoad { get; set; }
+    public double AlertCpuLoadLimit { get; set; } = 95;
+    public bool AlertGpuLoad { get; set; }
+    public double AlertGpuLoadLimit { get; set; } = 95;
+    public bool AlertRamUsed { get; set; } = true;
+    public double AlertRamUsedLimit { get; set; } = 90;
+    public bool AlertRamFree { get; set; }
+    public double AlertRamFreeLimit { get; set; } = 1.0;
+    public bool AlertStorageUsed { get; set; }
+    public double AlertStorageUsedLimit { get; set; } = 90;
+    public bool AlertStorageFree { get; set; }
+    public double AlertStorageFreeLimit { get; set; } = 5.0;
+    public bool AlertLowFps { get; set; }
+    public double AlertLowFpsLimit { get; set; } = 30;
+
     public void Save()
     {
         try
@@ -137,7 +208,54 @@ public sealed class Settings
         if (ClipboardImageLimit is not (10 or 30 or 50)) { ClipboardImageLimit = 10; changed = true; }
 
         if (TaskbarReadoutFontSize is < 8 or > 13 || double.IsNaN(TaskbarReadoutFontSize)) { TaskbarReadoutFontSize = 10.5; changed = true; }
+        if (!Enum.IsDefined(TaskbarLayout)) { TaskbarLayout = TaskbarLayout.UnifiedDock; changed = true; }
+        if (!Enum.IsDefined(TaskbarRamMode)) { TaskbarRamMode = TaskbarRamMode.Percent; changed = true; }
+        if (!Enum.IsDefined(TaskbarFocusSensor)) { TaskbarFocusSensor = SmartFocusSensor.Cpu; changed = true; }
+        AlertCpuTempLimit = Limit(AlertCpuTempLimit, 40, 110, 85, ref changed);
+        AlertGpuTempLimit = Limit(AlertGpuTempLimit, 40, 110, 85, ref changed);
+        AlertCpuLoadLimit = Limit(AlertCpuLoadLimit, 50, 100, 95, ref changed);
+        AlertGpuLoadLimit = Limit(AlertGpuLoadLimit, 50, 100, 95, ref changed);
+        AlertRamUsedLimit = Limit(AlertRamUsedLimit, 50, 99, 90, ref changed);
+        AlertRamFreeLimit = Limit(AlertRamFreeLimit, 0.5, 64, 1.0, ref changed);
+        AlertStorageUsedLimit = Limit(AlertStorageUsedLimit, 50, 99, 90, ref changed);
+        AlertStorageFreeLimit = Limit(AlertStorageFreeLimit, 0.5, 1024, 5.0, ref changed);
+        AlertLowFpsLimit = Limit(AlertLowFpsLimit, 5, 120, 30, ref changed);
+        if (SensorOverlayLeft is { } overlayLeft && !double.IsFinite(overlayLeft)) { SensorOverlayLeft = null; changed = true; }
+        if (SensorOverlayTop is { } overlayTop && !double.IsFinite(overlayTop)) { SensorOverlayTop = null; changed = true; }
+        if (StorageVolumeId is null) { StorageVolumeId = ""; }
+        var storageId = StorageVolumeId;
+        if (storageId.Equals(StorageMonitor.AllVolumesId, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!string.Equals(StorageVolumeId, StorageMonitor.AllVolumesId, StringComparison.Ordinal))
+            {
+                StorageVolumeId = StorageMonitor.AllVolumesId;
+                changed = true;
+            }
+        }
+        else if (StorageMonitor.IsPhysicalId(storageId) &&
+                 int.TryParse(storageId.AsSpan(StorageMonitor.PhysicalIdPrefix.Length), out var diskNumber) &&
+                 diskNumber >= 0)
+        {
+            var normalized = StorageMonitor.PhysicalIdPrefix + diskNumber.ToString();
+            if (!string.Equals(StorageVolumeId, normalized, StringComparison.Ordinal))
+            {
+                StorageVolumeId = normalized;
+                changed = true;
+            }
+        }
+        else if (storageId.Length > 0 && (storageId.Length != 2 || storageId[1] != ':' || !char.IsLetter(storageId[0])))
+        {
+            StorageVolumeId = "";
+            changed = true;
+        }
 
         if (changed) Save();
+    }
+
+    private static double Limit(double value, double min, double max, double fallback, ref bool changed)
+    {
+        if (double.IsFinite(value) && value >= min && value <= max) return value;
+        changed = true;
+        return fallback;
     }
 }

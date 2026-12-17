@@ -29,6 +29,31 @@ public static class NetworkFormat
         };
     }
 
+    /// <summary>
+    /// A compact taskbar speed such as <c>2.4K</c> or <c>0.4M</c>. The compact capsules show at
+    /// most four characters plus the unit letter; the exact value stays in the tooltip.
+    /// </summary>
+    public static string CompactRate(double bytesPerSecond, RateUnit unit = RateUnit.Auto, ByteBase basis = ByteBase.Decimal)
+    {
+        var value = Math.Max(0, bytesPerSecond);
+        var step = basis == ByteBase.Binary ? 1024.0 : 1000.0;
+
+        return unit switch
+        {
+            RateUnit.Bytes => $"{Math.Round(value).ToString("0", CultureInfo.InvariantCulture)}B",
+            RateUnit.Kilobytes => CompactNumber(value / step) + "K",
+            RateUnit.Megabytes => CompactNumber(value / (step * step)) + "M",
+            _ when value < step => $"{Math.Round(value).ToString("0", CultureInfo.InvariantCulture)}B",
+            _ when value < step * step => CompactNumber(value / step) + "K",
+            _ when value < step * step * step => CompactNumber(value / (step * step)) + "M",
+            _ => CompactNumber(value / (step * step * step)) + "G",
+        };
+    }
+
+    /// <summary>A compact storage speed fixed to megabytes, such as <c>12.3M</c>, independent of the network unit.</summary>
+    public static string CompactMegabytes(double bytesPerSecond) =>
+        CompactNumber(Math.Max(0, bytesPerSecond) / 1_000_000.0) + "M";
+
     /// <summary>A total such as <c>1.24 GB</c>, in the same base as the speeds.</summary>
     public static string Bytes(long bytes, ByteBase basis = ByteBase.Decimal)
     {
@@ -50,4 +75,8 @@ public static class NetworkFormat
         var format = value >= 100 ? "0" : value >= 10 ? "0.0" : "0.00";
         return value.ToString(format, CultureInfo.InvariantCulture);
     }
+
+    /// <summary>At most four characters plus the unit letter, matching the compact capsules.</summary>
+    private static string CompactNumber(double value) =>
+        value.ToString(value >= 100 ? "0" : "0.0", CultureInfo.InvariantCulture);
 }

@@ -49,6 +49,14 @@ public static class QuickWheel
     }
 
     public static void Close() => _instance?.HideWheel();
+
+    /// <summary>Closes and forgets the singleton when Adawat exits.</summary>
+    public static void Shutdown()
+    {
+        var instance = _instance;
+        _instance = null;
+        if (instance is not null) WindowLifecycle.CloseOnce(instance);
+    }
 }
 
 /// <summary>
@@ -66,6 +74,7 @@ public sealed class QuickWheelWindow : Window
     private int? _hovered;
     private bool _isOverCenter;
     private bool _shown;
+    private long _shownAt;
 
     public bool IsWheelShown => _shown;
 
@@ -180,7 +189,14 @@ public sealed class QuickWheelWindow : Window
             }
         };
 
-        Deactivated += (_, _) => HideWheel();
+        Deactivated += (_, _) =>
+        {
+            // Showing the wheel from the taskbar strip changes the foreground window, and the
+            // shell can bounce activation back for a moment. Hiding on that first bounce made the
+            // wheel flash and vanish when it was opened by a dot drag.
+            if (Environment.TickCount64 - _shownAt < 300) return;
+            HideWheel();
+        };
 
         Content = _root;
         SourceInitialized += (_, _) => Native.MakeToolWindow(new WindowInteropHelper(this).Handle);
@@ -191,6 +207,7 @@ public sealed class QuickWheelWindow : Window
         if (WindowLifecycle.IsClosingOrClosed(this)) return;
         _items = LoadActiveItems();
         _hovered = null;
+        _shownAt = Environment.TickCount64;
 
         if (!_shown)
         {

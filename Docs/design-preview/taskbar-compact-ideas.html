@@ -1,0 +1,598 @@
+﻿<!doctype html>
+<html lang="ar" dir="rtl" data-theme="graphite" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>أفكار تصغير شريط الوحدات — Adawat</title>
+<style>
+/* ============================================================
+   Adawat — taskbar strip compaction ideas (design mockup only)
+   RTL page, LTR Windows taskbar mocks. 1 px in a mock = 1 dip.
+   ============================================================ */
+:root {
+  --font: "Segoe UI Variable Text", "Segoe UI", Tahoma, sans-serif;
+}
+/* ---------- App palettes (from Theme.cs) ---------- */
+:root[data-theme="graphite"][data-mode="light"] { --app-bg:#F1F2F4; --surface:#FFFFFF; --surface-2:#F6F7F9; --field:#F4F5F7; --text:#14171A; --muted:#5C6873; --line:#DDE0E4; --line-strong:#C3C9D0; --accent:#9A620F; --accent-2:#C98A2A; --accent-soft:#F6EAD2; --on-accent:#FFFFFF; --danger:#B3352A; --ok:#237A52; }
+:root[data-theme="graphite"][data-mode="dark"] { --app-bg:#0E1012; --surface:#16191C; --surface-2:#1B1F23; --field:#1E2328; --text:#E9ECEF; --muted:#8D99A4; --line:#2A3036; --line-strong:#3D454E; --accent:#E2A33F; --accent-2:#F0BD66; --accent-soft:#32280F; --on-accent:#171207; --danger:#E06252; --ok:#55C08A; }
+:root[data-theme="paper"][data-mode="light"] { --app-bg:#EFE8D9; --surface:#FBF7EE; --surface-2:#F6F0E2; --field:#F7F2E6; --text:#241F18; --muted:#6A6154; --line:#DDD2BD; --line-strong:#C6B89E; --accent:#9A3B2C; --accent-2:#B45A3F; --accent-soft:#F0DED2; --on-accent:#FFFAF2; --danger:#8C2F24; --ok:#4F6B3A; }
+:root[data-theme="paper"][data-mode="dark"] { --app-bg:#1C1915; --surface:#26221C; --surface-2:#2D2821; --field:#332D25; --text:#ECE3D3; --muted:#B1A691; --line:#453D32; --line-strong:#5C5243; --accent:#D98164; --accent-2:#E5A184; --accent-soft:#3B2A23; --on-accent:#1D130F; --danger:#E88A76; --ok:#9FBF7D; }
+/* ---------- Windows taskbar surface ---------- */
+:root[data-mode="light"] { --tb-bg:#E9EDF2; --tb-text:#16191D; --tb-muted:#5A6470; --tb-line:rgba(15,23,35,.14); --tb-active:rgba(15,23,35,.09); }
+:root[data-mode="dark"] { --tb-bg:#14171B; --tb-text:#F0F3F6; --tb-muted:#9AA4AF; --tb-line:rgba(255,255,255,.10); --tb-active:rgba(255,255,255,.10); }
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin:0; background:var(--app-bg); color:var(--text); font-family:var(--font); line-height:1.65; -webkit-font-smoothing:antialiased; }
+.wrap { max-width:1180px; margin:0 auto; padding:38px 24px 76px; }
+.eyebrow { color:var(--accent); font-size:12px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; }
+h1 { margin:10px 0 12px; font-size:clamp(26px, 3.3vw, 40px); line-height:1.25; font-weight:700; letter-spacing:-.01em; }
+.hero p { margin:0; max-width:820px; color:var(--muted); font-size:15.5px; }
+.hero p b { color:var(--text); font-weight:650; }
+.controls { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:22px; }
+.controls .lbl { font-size:12px; color:var(--muted); margin-inline-start:6px; }
+.seg { display:inline-flex; padding:3px; border:1px solid var(--line); border-radius:9px; background:var(--surface); }
+.seg button { border:0; background:transparent; color:var(--muted); font:inherit; font-size:12.5px; font-weight:600; padding:5px 12px; border-radius:6px; cursor:pointer; }
+.seg button[aria-pressed="true"] { background:var(--accent-soft); color:var(--text); }
+.seg button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+
+.card { background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:24px; margin-top:22px; box-shadow:0 1px 2px rgba(16,24,40,.04); }
+.idea-head { display:flex; gap:14px; align-items:flex-start; }
+.num { flex:0 0 auto; width:36px; height:36px; border-radius:10px; background:var(--accent-soft); color:var(--accent); display:grid; place-items:center; font-weight:700; font-size:15px; }
+.idea-title { min-width:0; }
+.idea-title h2 { margin:0; font-size:21px; line-height:1.35; font-weight:700; }
+.idea-title .en { color:var(--muted); font-size:12.5px; font-weight:600; letter-spacing:.02em; }
+.badge { display:inline-block; margin-inline-start:8px; padding:1px 9px; border-radius:999px; background:var(--accent-soft); color:var(--accent); font-size:11px; font-weight:700; vertical-align:middle; }
+.summary { margin:12px 0 0; font-size:14.5px; }
+.cols { display:grid; grid-template-columns:1.2fr .8fr; gap:22px; margin-top:16px; align-items:start; }
+ul.detail { margin:0; padding:0; list-style:none; display:grid; gap:8px; }
+ul.detail li { position:relative; padding-inline-start:18px; font-size:14px; }
+ul.detail li::before { content:""; position:absolute; inset-inline-start:2px; top:.62em; width:6px; height:6px; border-radius:50%; background:var(--accent); }
+ul.detail li b { font-weight:650; }
+.side { display:grid; gap:10px; }
+.meter-box { background:var(--surface-2); border:1px solid var(--line); border-radius:12px; padding:13px 15px 12px; }
+.meter-head { display:flex; justify-content:space-between; align-items:baseline; gap:10px; font-size:12px; color:var(--muted); }
+.meter-head b { color:var(--text); font-size:19px; font-weight:700; font-variant-numeric:tabular-nums; }
+.meter { direction:ltr; position:relative; height:10px; border-radius:999px; background:var(--line); margin-top:9px; }
+.meter .fill { display:block; height:100%; border-radius:999px; background:linear-gradient(90deg, var(--accent), var(--accent-2)); }
+.meter .fill.over { background:var(--danger); }
+.meter .cap { position:absolute; top:-4px; bottom:-4px; left:76%; width:0; border-left:2px dashed var(--danger); }
+.meter-legend { display:flex; justify-content:space-between; direction:ltr; margin-top:7px; font-size:10px; color:var(--muted); }
+.meter-note { margin:7px 0 0; font-size:12px; color:var(--muted); }
+.tags { display:flex; flex-wrap:wrap; gap:6px; }
+.tag { font-size:11px; font-weight:600; padding:3px 9px; border-radius:999px; border:1px solid var(--line); color:var(--muted); background:var(--surface); }
+.tag.good { color:var(--ok); border-color:color-mix(in srgb, var(--ok) 35%, var(--line)); }
+
+/* ---------- windows taskbar mock ---------- */
+.tb-scroll { overflow-x:auto; direction:ltr; margin-top:16px; padding:2px 0 8px; }
+.taskbar { position:relative; min-width:860px; height:44px; border-radius:10px; background:var(--tb-bg); border:1px solid var(--tb-line); display:flex; align-items:center; overflow:hidden; direction:ltr; color:var(--tb-text); font-family:"Segoe UI Variable Text","Segoe UI",Tahoma,sans-serif; box-shadow:0 10px 24px rgba(10,16,24,.14), inset 0 1px 0 rgba(255,255,255,.04); }
+.tb-tray { flex:0 0 auto; display:flex; align-items:center; gap:7px; height:100%; padding:0 9px 0 10px; }
+.ticon { width:14px; height:14px; color:var(--tb-text); opacity:.85; flex:0 0 auto; }
+.tb-clock { display:flex; flex-direction:column; align-items:flex-end; line-height:1.1; font-size:10.5px; font-variant-numeric:tabular-nums; margin-right:2px; }
+.tb-clock b { font-weight:500; }
+.tb-clock span { font-size:9px; color:var(--tb-muted); }
+.tb-deskband { flex:0 0 82px; width:82px; height:28px; padding:0 5px 0 7px; display:flex; flex-direction:column; justify-content:center; font-size:8.5px; line-height:1.25; color:var(--tb-muted); border-left:1px solid var(--tb-line); border-right:1px solid var(--tb-line); font-variant-numeric:tabular-nums; }
+.tb-deskband b { color:var(--tb-text); font-weight:600; }
+.tb-strip { position:relative; display:flex; align-items:center; flex:0 0 auto; height:100%; padding:0 2px; }
+.tb-strip .strip-inner { display:flex; align-items:center; height:100%; }
+.tb-strip.clip { width:380px; overflow:hidden; padding:0; }
+.tb-strip.clip .clip-edge { position:absolute; right:0; top:0; bottom:0; width:28px; border-right:2px dashed var(--danger); background:linear-gradient(to left, rgba(190,55,45,.26), rgba(190,55,45,0)); pointer-events:none; z-index:3; }
+.tb-tasks { flex:1 1 auto; min-width:0; height:100%; display:flex; align-items:center; gap:3px; padding:0 4px; overflow:hidden; }
+.tb-app { flex:0 0 auto; height:32px; display:flex; align-items:center; gap:5px; padding:0 6px; border-radius:6px; font-size:10.5px; white-space:nowrap; color:var(--tb-text); }
+.tb-app.active { background:var(--tb-active); }
+.tb-app svg { width:15px; height:15px; flex:0 0 auto; }
+.tb-app.folder svg { color:#E0A23A; }
+.tb-app.edge svg { color:#3AA0E8; }
+.tb-app.settings svg { color:var(--tb-muted); }
+.tb-app.notes svg { color:#D8A23E; }
+.tb-start { flex:0 0 44px; width:44px; height:100%; display:grid; place-items:center; color:var(--tb-text); }
+.tb-start svg { width:17px; height:17px; }
+
+/* ---------- capsules inside the mock ---------- */
+.pill { flex:0 0 auto; height:32px; margin:4px 2px; border-radius:6px; border:1px solid var(--line); background:var(--surface); color:var(--text); display:flex; align-items:center; justify-content:center; box-sizing:border-box; overflow:hidden; position:relative; line-height:1; }
+.pill.dot { width:26px; }
+.pill.dot i { width:9px; height:9px; border-radius:50%; background:var(--accent); display:block; }
+.pill.net { flex-direction:column; align-items:stretch; justify-content:center; gap:2px; padding:0 7px; font-size:10px; font-variant-numeric:tabular-nums; }
+.net-row { display:flex; align-items:center; gap:4px; line-height:1.05; white-space:nowrap; }
+.net-row b { font-weight:600; }
+.tri { width:0; height:0; border-left:3.5px solid transparent; border-right:3.5px solid transparent; flex:0 0 auto; }
+.tri.up { border-bottom:6px solid var(--accent-2); }
+.tri.down { border-top:6px solid var(--accent); }
+.pill.sensor { flex-direction:column; gap:1px; }
+.sensor .lbl { font-size:7px; font-weight:700; letter-spacing:.04em; color:var(--muted); text-transform:uppercase; line-height:1; }
+.sensor .val { font-size:11px; font-weight:650; line-height:1.05; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.pill.music { flex-direction:column; align-items:stretch; justify-content:center; gap:3px; padding:0 6px; }
+.music-top { display:flex; align-items:center; justify-content:center; gap:1px; height:17px; }
+.mbtn { width:17px; height:17px; display:grid; place-items:center; border-radius:4px; color:var(--text); opacity:.86; flex:0 0 auto; }
+.mbtn svg { width:11px; height:11px; }
+.mbtn.play { color:var(--accent); }
+.music-count { font-size:9px; color:var(--muted); margin-left:3px; font-variant-numeric:tabular-nums; }
+.music-prog { height:2px; border-radius:2px; background:var(--line); overflow:hidden; margin:0 1px; }
+.music-prog i { display:block; height:100%; background:var(--accent); width:44%; }
+.pill.more { width:34px; font-size:13px; font-weight:700; color:var(--muted); }
+
+/* ---------- idea-specific capsule variants ---------- */
+/* 1 — tight capsules */
+.pill.tight { margin:4px 2px; }
+.pill.tight.dot { width:24px; }
+.pill.net.tight { padding:0 5px; font-size:8.5px; gap:1px; }
+.pill.net.tight .net-row { gap:3px; }
+.pill.music.tight { padding:0 4px; gap:2px; }
+.pill.music.tight .music-count { display:none; }
+.pill.music.tight .mbtn { width:15px; }
+.pill.sensor.tight .lbl { font-size:6.2px; letter-spacing:.02em; }
+.pill.sensor.tight .val { font-size:10.5px; }
+/* 2 — unified telemetry dock */
+.pill.dock { width:150px; padding:0; gap:0; }
+.dock-seg { flex:1 1 0; height:100%; min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; position:relative; }
+.dock-seg + .dock-seg::before { content:""; position:absolute; left:0; top:7px; bottom:7px; width:1px; background:var(--line); }
+.dock-seg .lbl { font-size:6px; font-weight:700; letter-spacing:.03em; color:var(--muted); }
+.dock-seg .val { font-size:10.5px; font-weight:650; font-variant-numeric:tabular-nums; white-space:nowrap; }
+/* 3 — glyph pills */
+.pill.glyph { gap:3px; padding:0 4px; font-size:10.5px; font-weight:650; font-variant-numeric:tabular-nums; }
+.pill.glyph svg { width:12px; height:12px; color:var(--accent); flex:0 0 auto; }
+/* 4 — two-row dashboard tile */
+.pill.dash { width:210px; padding:2px 7px; display:flex; flex-direction:column; justify-content:center; align-items:stretch; gap:1px; }
+.dash-row { display:flex; align-items:center; justify-content:space-between; gap:6px; height:12px; white-space:nowrap; font-size:8.5px; }
+.dash-row + .dash-row { border-top:1px solid var(--line); padding-top:1px; height:13px; }
+.dash-net { display:flex; align-items:center; gap:4px; font-variant-numeric:tabular-nums; }
+.dash-net b { font-weight:650; }
+.dash-sep { width:1px; height:9px; background:var(--line); }
+.dash-music { display:flex; align-items:center; gap:2px; }
+.dash-music .mbtn { width:12px; height:13px; }
+.dash-music .mbtn svg { width:9px; height:9px; }
+.dash-music .music-prog { width:26px; margin:0 2px; display:inline-block; }
+.dash-music .music-count { font-size:8px; margin-left:1px; }
+.pill.music.solo .mbtn:not(.play) { display:none; }
+.dash-cells { display:flex; align-items:center; justify-content:space-between; gap:4px; font-size:9.5px; font-variant-numeric:tabular-nums; }
+.dcell { display:flex; align-items:baseline; gap:2px; white-space:nowrap; }
+.dcell b { font-size:6px; color:var(--muted); letter-spacing:.03em; font-weight:700; }
+.dcell span { font-weight:650; }
+/* 5 — calm icon rail */
+.pill.rail { width:26px; padding:0; }
+.pill.rail svg { width:14px; height:14px; color:var(--text); opacity:.86; }
+.sdot { position:absolute; right:4px; bottom:5px; width:4px; height:4px; border-radius:50%; background:var(--accent); }
+.sdot.ok { background:var(--ok); }
+.sdot.warn { background:var(--accent-2); }
+/* 6 — smart focus slot */
+.pill.focus { width:64px; flex-direction:column; gap:2px; padding:2px 2px 0; }
+.focus-top { display:flex; align-items:baseline; gap:3px; line-height:1; }
+.focus-top .lbl { font-size:6.5px; font-weight:700; color:var(--muted); letter-spacing:.03em; }
+.focus-top .val { font-size:10.5px; font-weight:650; font-variant-numeric:tabular-nums; }
+.pager { display:flex; align-items:center; justify-content:center; gap:2.5px; height:4px; margin-bottom:2px; }
+.pager i { width:3px; height:3px; border-radius:50%; background:var(--line-strong); }
+.pager i.on { background:var(--accent); width:8px; border-radius:2px; }
+
+/* ---------- hover / expanded panels (ideas 5 & 6) ---------- */
+.stage { position:relative; min-width:860px; padding-top:132px; }
+.stage.compact-pad { padding-top:84px; }
+.stage .taskbar { min-width:0; }
+.peek-panel { position:absolute; bottom:54px; z-index:5; background:var(--surface); border:1px solid var(--line-strong); border-radius:10px; padding:10px 10px 8px; box-shadow:0 16px 40px rgba(8,12,18,.30), 0 2px 8px rgba(8,12,18,.16); }
+.peek-label { font-size:9.5px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 2px 5px; }
+.peek-widgets { display:flex; align-items:center; }
+.peek-widgets .pill { margin:0 2px; height:32px; }
+.peek-caret { position:absolute; bottom:-7px; left:32px; width:12px; height:12px; background:var(--surface); border-right:1px solid var(--line-strong); border-bottom:1px solid var(--line-strong); transform:rotate(45deg); }
+.focus-peek { width:216px; padding:10px 10px 11px; }
+.mini-grid { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.mini-stat { display:flex; align-items:baseline; justify-content:space-between; gap:8px; background:var(--surface-2); border:1px solid var(--line); border-radius:6px; padding:4px 8px; font-variant-numeric:tabular-nums; }
+.mini-stat b { font-size:8px; color:var(--muted); letter-spacing:.04em; font-weight:700; }
+.mini-stat span { font-size:11.5px; font-weight:650; }
+.mini-stat.hot span { color:var(--accent); }
+
+/* ---------- comparison table + misc ---------- */
+.table-wrap { overflow-x:auto; margin-top:14px; }
+table { width:100%; border-collapse:collapse; font-size:13.5px; min-width:640px; }
+th, td { text-align:start; padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { font-size:11.5px; color:var(--muted); font-weight:700; letter-spacing:.02em; white-space:nowrap; }
+td.n { font-variant-numeric:tabular-nums; font-weight:650; white-space:nowrap; }
+td.ok { color:var(--ok); font-weight:600; }
+td.warn { color:var(--accent); font-weight:600; }
+tr:last-child td { border-bottom:0; }
+.fineprint { margin:14px 0 0; color:var(--muted); font-size:12.5px; }
+.hero-meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:18px; }
+.note { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:13px 16px; margin-top:16px; font-size:13.5px; color:var(--muted); }
+.note b { color:var(--text); }
+@media (max-width:860px) {
+  .cols { grid-template-columns:1fr; }
+  .card { padding:18px; }
+  .wrap { padding:26px 14px 56px; }
+}
+/* end of mock styles */
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="ic-start" viewBox="0 0 16 16"><path d="M2 2h5.3v5.3H2zM8.7 2H14v5.3H8.7zM2 8.7h5.3V14H2zM8.7 8.7H14V14H8.7z" fill="currentColor"/></symbol>
+<symbol id="ic-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.2 10.2L13.5 13.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+<symbol id="ic-wifi" viewBox="0 0 16 16"><path d="M2.5 6.2a8 8 0 0 1 11 0M4.6 8.5a5 5 0 0 1 6.8 0M6.6 10.8a2.3 2.3 0 0 1 2.8 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="12.8" r=".9" fill="currentColor"/></symbol>
+<symbol id="ic-vol" viewBox="0 0 16 16"><path d="M3 6.2h2.3L8.3 3.8v8.4L5.3 9.8H3z" fill="currentColor"/><path d="M10.4 5.8a3.2 3.2 0 0 1 0 4.4M12 4.2a5.4 5.4 0 0 1 0 7.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+<symbol id="ic-chevron" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="ic-folder" viewBox="0 0 16 16"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.4 1.6h4.6A1.5 1.5 0 0 1 14 6.1v5.4a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" fill="currentColor"/></symbol>
+<symbol id="ic-globe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.6 7h10.8M8 2.4c2.6 3 2.6 8.2 0 11.2M8 2.4c-2.6 3-2.6 8.2 0 11.2" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+<symbol id="ic-settings" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M12.4 3.6L11 5M5 11l-1.4 1.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+<symbol id="ic-doc" viewBox="0 0 16 16"><rect x="3" y="2" width="10" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 6h5M5.5 8.5h5M5.5 11h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+<symbol id="ic-play" viewBox="0 0 16 16"><path d="M5 3.2v9.6L13 8z" fill="currentColor"/></symbol>
+<symbol id="ic-pause" viewBox="0 0 16 16"><path d="M5 3h2.2v10H5zM8.8 3H11v10H8.8z" fill="currentColor"/></symbol>
+<symbol id="ic-prev" viewBox="0 0 16 16"><path d="M4 3h1.8v10H4zM13 3.2v9.6L6.4 8z" fill="currentColor"/></symbol>
+<symbol id="ic-next" viewBox="0 0 16 16"><path d="M3 3.2v9.6L9.6 8zM10.2 3H12v10h-1.8z" fill="currentColor"/></symbol>
+<symbol id="ic-cpu" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 2v2M8 2v2M10 2v2M6 12v2M8 12v2M10 12v2M2 6h2M2 8h2M2 10h2M12 6h2M12 8h2M12 10h2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+<symbol id="ic-ram" viewBox="0 0 16 16"><rect x="2.5" y="4.5" width="11" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5 7.5h6M5 9.5h6M4.5 11.5V13M7 11.5V13M9 11.5V13M11.5 11.5V13" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></symbol>
+<symbol id="ic-gpu" viewBox="0 0 16 16"><rect x="2" y="4.5" width="12" height="7" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="6" cy="8" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10 7h2M10 9h2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></symbol>
+<symbol id="ic-fps" viewBox="0 0 16 16"><path d="M3 11a5.5 5.5 0 1 1 10 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M8 10l2.6-2.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="10.4" r=".9" fill="currentColor"/></symbol>
+<symbol id="ic-net" viewBox="0 0 16 16"><path d="M5 12V4M5 4L2.5 6.5M5 4l2.5 2.5M11 4v8M11 12l-2.5-2.5M11 12l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="ic-music" viewBox="0 0 16 16"><path d="M6 11.2V4l5-1.2v7.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="4.2" cy="11.2" r="1.8" fill="currentColor"/><circle cx="9.2" cy="10.2" r="1.8" fill="currentColor"/></symbol>
+</defs></svg>
+
+<div class="wrap">
+<header class="hero">
+  <div class="eyebrow">Adawat · Taskbar strip</div>
+  <h1>ست أفكار لتصغير شريط الوحدات عند تفعيلها كلها</h1>
+  <p>عرض تصميمي فقط (HTML) — <b>لا يوجد أي تعديل على كود التطبيق</b>. كل فكرة تعالج السبب نفسه: المحتوى الكامل للوحدات الست يتجاوز سقف الشريط، فتظهر الحاجة إلى تقليل المحتوى وإعادة ترتيب العرض. المقاسات بالـ <b>dip</b> وتشمل النقطة والهوامش، والمحاكاة بترتيب شريط المهام الفعلي (الصينية يساراً، NetBalancer ثم الشريط ثم أزرار المهام).</p>
+  <div class="controls">
+    <span class="lbl">الثيم</span>
+    <div class="seg" role="group" aria-label="Theme">
+      <button type="button" data-set-theme="paper">Paper &amp; Ink</button>
+      <button type="button" data-set-theme="graphite">Graphite Pro</button>
+    </div>
+    <span class="lbl">الوضع</span>
+    <div class="seg" role="group" aria-label="Mode">
+      <button type="button" data-set-mode="light">Light</button>
+      <button type="button" data-set-mode="dark">Dark</button>
+    </div>
+  </div>
+</header>
+
+<section class="card" id="baseline">
+  <div class="idea-head">
+    <div class="num" style="background:#fde7e4;color:var(--danger)">!</div>
+    <div class="idea-title">
+      <h2>الوضع الحالي <span class="badge" style="background:#fde7e4;color:var(--danger)">المشكلة</span></h2>
+      <div class="en">All widgets enabled · content ≈ 492 dip vs strip cap 380 dip</div>
+    </div>
+  </div>
+  <p class="summary">عند تفعيل الوحدات الست معاً يبلغ عرض المحتوى الخام <b>≈ 492 dip</b> (النقطة + الشبكة + الموسيقى + CPU + RAM + GPU + FPS) بينما سقف الشريط <b>380 dip</b> (أو 30% من عرض الشريط). الطي الحالي إلى <b>⋯</b> يضيف عرض الكبسولة بعد التوقف عن الحساب، فيتجاوز السقف ويُقتطع الطرف الأخير أو تختفي وحدات كاملة. الفكرة هنا ليست «إخفاء المزيد» بل <b>تصغير المحتوى نفسه</b> وإعادة تشكيل العرض ليبقى كل شيء ظاهراً ومقروءاً داخل 380 dip.</p>
+  <div class="tb-scroll">
+    <div class="taskbar" role="img" aria-label="شريط المهام الحالي مع كل الوحدات مقطوع الطرف">
+      <div class="tb-tray">
+        <div class="tb-clock"><b>9:41 PM</b><span>15/12/2026</span></div>
+        <svg class="ticon" viewBox="0 0 16 16"><use href="#ic-wifi"/></svg>
+        <svg class="ticon" viewBox="0 0 16 16"><use href="#ic-vol"/></svg>
+        <svg class="ticon" viewBox="0 0 16 16"><use href="#ic-chevron"/></svg>
+      </div>
+      <div class="tb-deskband"><span>↓ <b>18.2 KB/s</b></span><span>↑ <b>2.4 KB/s</b></span></div>
+      <div class="tb-strip clip">
+        <div class="strip-inner">
+          <div class="pill dot"><i></i></div>
+          <div class="pill net" style="width:100px"><div class="net-row"><span class="tri up"></span><b>2.4 KB/s</b></div><div class="net-row"><span class="tri down"></span><b>18.2 KB/s</b></div></div>
+          <div class="pill music" style="width:108px"><div class="music-top"><span class="mbtn"><svg viewBox="0 0 16 16"><use href="#ic-prev"/></svg></span><span class="mbtn play"><svg viewBox="0 0 16 16"><use href="#ic-play"/></svg></span><span class="mbtn"><svg viewBox="0 0 16 16"><use href="#ic-next"/></svg></span><span class="music-count">1/5</span></div><div class="music-prog"><i></i></div></div>
+          <div class="pill sensor" style="width:54px"><span class="lbl">CPU</span><span class="val">41°</span></div>
+          <div class="pill sensor" style="width:68px"><span class="lbl">RAM</span><span class="val">15.9 GB</span></div>
+          <div class="pill sensor" style="width:54px"><span class="lbl">GPU</span><span class="val">37°</span></div>
+          <div class="pill sensor" style="width:54px"><span class="lbl">FPS</span><span class="val">60</span></div>
+        </div>
+        <div class="clip-edge"></div>
+      </div>
+      <div class="tb-tasks">
+        <div class="tb-app active folder"><svg viewBox="0 0 16 16"><use href="#ic-folder"/></svg>Explorer</div>
+        <div class="tb-app edge"><svg viewBox="0 0 16 16"><use href="#ic-globe"/></svg>Edge</div>
+        <div class="tb-app settings"><svg viewBox="0 0 16 16"><use href="#ic-settings"/></svg>Settings</div>
+        <div class="tb-app notes"><svg viewBox="0 0 16 16"><use href="#ic-doc"/></svg>Notes</div>
+      </div>
+      <div class="tb-start"><svg viewBox="0 0 16 16"><use href="#ic-start"/></svg></div>
+    </div>
+  </div>
+  <div class="fineprint">توضيح: الحد الأحمر يبيّن مكان اقتطاع المحتوى عند السقف 380 dip؛ المحتوى داخل الشريط هنا 492 dip. في التطبيق الحالي يحدث الطي إلى ⋯ لكن الحساب يضيف عرضه بعد التوقف، لذا يبقى التجاوز قائماً.</div>
+</section>
+<article class="card" id="idea-1">
+  <div class="idea-head"><div class="num">1</div><div class="idea-title"><h2>كبسولات مضغوطة <span class="badge">كل شيء ظاهر</span></h2><div class="en">Tight Capsules</div></div></div>
+  <p class="summary">نفس الكبسولات والترتيب الحالي، لكن بمحتوى أخفّ: خطوط أصغر، حشو أقل، وحدات سرعة مختصرة، وإخفاء عدّاد الموسيقى من الكبسولة. لا يتغيّر مكان أي وحدة ولا طريقة النقر عليها.</p>
+  <div class="cols">
+    <ul class="detail">
+      <li><b>الشبكة:</b> اختصار الوحدات إلى <b>K / M</b> بدل «KB/s» (المعدل الكامل في التلميح)، فتتّسع الكبسولة إلى 76 dip بدل 104.</li>
+      <li><b>الموسيقى:</b> إخفاء عدّاد <b>1/5</b> من الكبسولة (يبقى في التلميح ونافذة اللاعب) وتقليل الفراغ بين الأزرار؛ 76 dip بدل 112.</li>
+      <li><b>الحساسات:</b> عرض 42 dip لـCPU/GPU/FPS، و54 dip للذاكرة في وضع GB؛ تسمية 6.2px وقيمة 10.5px.</li>
+      <li><b>الهوامش:</b> النقطة 28 dip، والفجوة بين الكبسولات 4 dip كما هي، بلا أي طي أو قائمة إضافية.</li>
+    </ul>
+    <div class="side">
+      <div class="meter-box">
+        <div class="meter-head"><span>العرض الإجمالي</span><b>360 dip</b></div>
+        <div class="meter"><span class="fill" style="width:72%"></span><span class="cap"></span></div>
+        <div class="meter-legend"><span>0</span><span>500 dip</span></div>
+        <p class="meter-note">تحت السقف بـ 20 dip · أقل من الحالي بـ 27%</p>
+      </div>
+      <div class="tags"><span class="tag good">كل الوحدات ظاهرة</span><span class="tag">كثافة بصرية أعلى</span><span class="tag">تغيير أقل ما يمكن</span></div>
+    </div>
+  </div>
+  <div class="tb-scroll">
+    <div class="taskbar" role="img" aria-label="فكرة 1: كبسولات مضغوطة">
+      <div class="tb-tray"><div class="tb-clock"><b>9:41 PM</b><span>15/12/2026</span></div><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-wifi"/></svg><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-vol"/></svg><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-chevron"/></svg></div>
+      <div class="tb-deskband"><span>↓ <b>18.2 KB/s</b></span><span>↑ <b>2.4 KB/s</b></span></div>
+      <div class="tb-strip">
+        <div class="pill dot tight"><i></i></div>
+        <div class="pill net tight" style="width:72px"><div class="net-row"><span class="tri up"></span><b>0.4M</b></div><div class="net-row"><span class="tri down"></span><b>2.4M</b></div></div>
+        <div class="pill music tight" style="width:72px"><div class="music-top"><span class="mbtn"><svg viewBox="0 0 16 16"><use href="#ic-prev"/></svg></span><span class="mbtn play"><svg viewBox="0 0 16 16"><use href="#ic-play"/></svg></span><span class="mbtn"><svg viewBox="0 0 16 16"><use href="#ic-next"/></svg></span></div><div class="music-prog"><i></i></div></div>
+        <div class="pill sensor tight" style="width:38px"><span class="lbl">CPU</span><span class="val">41°</span></div>
+        <div class="pill sensor tight" style="width:50px"><span class="lbl">RAM</span><span class="val">15.9 GB</span></div>
+        <div class="pill sensor tight" style="width:38px"><span class="lbl">GPU</span><span class="val">37°</span></div>
+        <div class="pill sensor tight" style="width:38px"><span class="lbl">FPS</span><span class="val">60</span></div>
+      </div>
+      <div class="tb-tasks"><div class="tb-app active folder"><svg viewBox="0 0 16 16"><use href="#ic-folder"/></svg>Explorer</div><div class="tb-app edge"><svg viewBox="0 0 16 16"><use href="#ic-globe"/></svg>Edge</div><div class="tb-app settings"><svg viewBox="0 0 16 16"><use href="#ic-settings"/></svg>Settings</div><div class="tb-app notes"><svg viewBox="0 0 16 16"><use href="#ic-doc"/></svg>Notes</div></div>
+      <div class="tb-start"><svg viewBox="0 0 16 16"><use href="#ic-start"/></svg></div>
+    </div>
+  </div>
+</article>
+
+<article class="card" id="idea-2">
+  <div class="idea-head"><div class="num">2</div><div class="idea-title"><h2>رصيف القياس الموحّد <span class="badge">الأكثر توازناً</span></h2><div class="en">Unified Telemetry Dock</div></div></div>
+  <p class="summary">بدل أربع كبسولات منفصلة للحساسات، تُدمج CPU وRAM وGPU وFPS في كبسولة واحدة بأربعة أعمدة تفصل بينها خطوط شعرية رفيعة. تبقى الشبكة والموسيقى كبسولتين مضغوطتين، فيصبح الشكل ثلاث كبسولات فقط بعد النقطة.</p>
+  <div class="cols">
+    <ul class="detail">
+      <li><b>رصيف الحساسات (154 dip):</b> أربعة أقسام متساوية (≈37 dip) بعنوان صغير 6px وقيمة تحتها؛ الخط الفاصل يحل محل الهوامش والحدود الأربعة.</li>
+      <li><b>الشبكة (84 dip):</b> سطران مضغوطان بوحدات K/M، مع الإبقاء على السهمين الملوّنين.</li>
+      <li><b>الموسيقى (84 dip):</b> أزرار النقل الثلاثة وخط التقدّم، والعدّاد ينتقل إلى التلميح.</li>
+      <li><b>التفاعل:</b> لكل قسم تلميحه المستقل؛ النقر على القسم يفتح تفاصيله أو نافذته كما اليوم.</li>
+    </ul>
+    <div class="side">
+      <div class="meter-box">
+        <div class="meter-head"><span>العرض الإجمالي</span><b>350 dip</b></div>
+        <div class="meter"><span class="fill" style="width:70%"></span><span class="cap"></span></div>
+        <div class="meter-legend"><span>0</span><span>500 dip</span></div>
+        <p class="meter-note">تحت السقف بـ 30 dip · أقل من الحالي بـ 29%</p>
+      </div>
+      <div class="tags"><span class="tag good">كل القيم ظاهرة</span><span class="tag good">ترتيب أوضح</span><span class="tag">رصيف واحد للحساسات</span></div>
+    </div>
+  </div>
+  <div class="tb-scroll">
+    <div class="taskbar" role="img" aria-label="فكرة 2: رصيف القياس الموحد">
+      <div class="tb-tray"><div class="tb-clock"><b>9:41 PM</b><span>15/12/2026</span></div><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-wifi"/></svg><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-vol"/></svg><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-chevron"/></svg></div>
+      <div class="tb-deskband"><span>↓ <b>18.2 KB/s</b></span><span>↑ <b>2.4 KB/s</b></span></div>
+      <div class="tb-strip">
+        <div class="pill dot tight"><i></i></div>
+        <div class="pill net tight" style="width:80px;font-size:9.5px"><div class="net-row"><span class="tri up"></span><b>0.4M</b></div><div class="net-row"><span class="tri down"></span><b>2.4M</b></div></div>
+        <div class="pill music tight" style="width:80px"><div class="music-top"><span class="mbtn"><svg viewBox="0 0 16 16"><use href="#ic-prev"/></svg></span><span class="mbtn play"><svg viewBox="0 0 16 16"><use href="#ic-play"/></svg></span><span class="mbtn"><svg viewBox="0 0 16 16"><use href="#ic-next"/></svg></span></div><div class="music-prog"><i></i></div></div>
+        <div class="pill dock">
+          <div class="dock-seg"><span class="lbl">CPU</span><span class="val">41°</span></div>
+          <div class="dock-seg"><span class="lbl">RAM</span><span class="val">62%</span></div>
+          <div class="dock-seg"><span class="lbl">GPU</span><span class="val">37°</span></div>
+          <div class="dock-seg"><span class="lbl">FPS</span><span class="val">60</span></div>
+        </div>
+      </div>
+      <div class="tb-tasks"><div class="tb-app active folder"><svg viewBox="0 0 16 16"><use href="#ic-folder"/></svg>Explorer</div><div class="tb-app edge"><svg viewBox="0 0 16 16"><use href="#ic-globe"/></svg>Edge</div><div class="tb-app settings"><svg viewBox="0 0 16 16"><use href="#ic-settings"/></svg>Settings</div><div class="tb-app notes"><svg viewBox="0 0 16 16"><use href="#ic-doc"/></svg>Notes</div></div>
+      <div class="tb-start"><svg viewBox="0 0 16 16"><use href="#ic-start"/></svg></div>
+    </div>
+  </div>
+</article>
+<article class="card" id="idea-3">
+  <div class="idea-head"><div class="num">3</div><div class="idea-title"><h2>كبسولات الأيقونات <span class="badge">أخفّ بصرياً</span></h2><div class="en">Glyph First</div></div></div>
+  <p class="summary">تُحذف أسماء الحساسات من العرض وتُستبدل بأيقونات صغيرة (شريحة، ذاكرة، كرت شاشة، عدّاد) وبجانبها القيمة فقط. الاسم الكامل يظهر في التلميح وعند التمرير، فتصبح كل كبسولة حساس بعرض 44–56 dip بدل 58–72.</p>
+  <div class="cols">
+    <ul class="detail">
+      <li><b>الحساسات:</b> أيقونة 12px + القيمة داخل كبسولة 44 dip؛ الذاكرة 56 dip لأن وضع GB يحتاج حرفاً إضافياً («15.9G» بدل «15.9 GB»).</li>
+      <li><b>الموسيقى (58 dip):</b> زر تشغيل/إيقاف كبير وخط التقدّم فقط؛ السابق/التالي يظهران عند التمرير أو من نافذة اللاعب.</li>
+      <li><b>الشبكة (84 dip):</b> كما في الفكرة 2، سطران مختصران بسهمين ملوّنين.</li>
+      <li><b>الوضوح:</b> لكل أيقونة لون Accent موحّد، والتلميح يعرض الاسم الكامل والنسبة والحرارة معاً.</li>
+    </ul>
+    <div class="side">
+      <div class="meter-box">
+        <div class="meter-head"><span>العرض الإجمالي</span><b>358 dip</b></div>
+        <div class="meter"><span class="fill" style="width:71.6%"></span><span class="cap"></span></div>
+        <div class="meter-legend"><span>0</span><span>500 dip</span></div>
+        <p class="meter-note">تحت السقف بـ 22 dip · أقل من الحالي بـ 27%</p>
+      </div>
+      <div class="tags"><span class="tag good">القيم ظاهرة دائماً</span><span class="tag">الأسماء في التلميح</span><span class="tag">يحتاج حفظ رموز الأيقونات</span></div>
+    </div>
+  </div>
+  <div class="tb-scroll">
+    <div class="taskbar" role="img" aria-label="فكرة 3: كبسولات الأيقونات">
+      <div class="tb-tray"><div class="tb-clock"><b>9:41 PM</b><span>15/12/2026</span></div><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-wifi"/></svg><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-vol"/></svg><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-chevron"/></svg></div>
+      <div class="tb-deskband"><span>↓ <b>18.2 KB/s</b></span><span>↑ <b>2.4 KB/s</b></span></div>
+      <div class="tb-strip">
+        <div class="pill dot tight"><i></i></div>
+        <div class="pill net tight" style="width:80px;font-size:9.5px"><div class="net-row"><span class="tri up"></span><b>0.4M</b></div><div class="net-row"><span class="tri down"></span><b>2.4M</b></div></div>
+        <div class="pill music tight solo" style="width:54px"><div class="music-top"><span class="mbtn"><svg viewBox="0 0 16 16"><use href="#ic-prev"/></svg></span><span class="mbtn play"><svg viewBox="0 0 16 16"><use href="#ic-play"/></svg></span><span class="mbtn"><svg viewBox="0 0 16 16"><use href="#ic-next"/></svg></span></div><div class="music-prog"><i></i></div></div>
+        <div class="pill glyph" style="width:40px"><svg viewBox="0 0 16 16"><use href="#ic-cpu"/></svg>41°</div>
+        <div class="pill glyph" style="width:52px"><svg viewBox="0 0 16 16"><use href="#ic-ram"/></svg>15.9G</div>
+        <div class="pill glyph" style="width:40px"><svg viewBox="0 0 16 16"><use href="#ic-gpu"/></svg>37°</div>
+        <div class="pill glyph" style="width:40px"><svg viewBox="0 0 16 16"><use href="#ic-fps"/></svg>60</div>
+      </div>
+      <div class="tb-tasks"><div class="tb-app active folder"><svg viewBox="0 0 16 16"><use href="#ic-folder"/></svg>Explorer</div><div class="tb-app edge"><svg viewBox="0 0 16 16"><use href="#ic-globe"/></svg>Edge</div><div class="tb-app settings"><svg viewBox="0 0 16 16"><use href="#ic-settings"/></svg>Settings</div><div class="tb-app notes"><svg viewBox="0 0 16 16"><use href="#ic-doc"/></svg>Notes</div></div>
+      <div class="tb-start"><svg viewBox="0 0 16 16"><use href="#ic-start"/></svg></div>
+    </div>
+  </div>
+</article>
+
+<article class="card" id="idea-4">
+  <div class="idea-head"><div class="num">4</div><div class="idea-title"><h2>لوحة الصفّين <span class="badge">أقصى توفير دائم</span></h2><div class="en">Two-row Dashboard Tile</div></div></div>
+  <p class="summary">تُدمج الوحدات الست كلها في كبسولة واحدة منخفضة (32 dip) من صفّين: الشبكة والموسيقى في الصف العلوي، والحساسات الأربعة في الصف السفلي. كل القيم تبقى ظاهرة دائماً، لكن بعرض إجمالي يقارب نصف الحالي.</p>
+  <div class="cols">
+    <ul class="detail">
+      <li><b>الصف العلوي:</b> الشبكة بسطر واحد «↑ 0.4M ↓ 2.4M»، ثم فاصل، ثم أزرار الموسيقى الثلاثة والعدّاد وخط تقدّم رفيع — كل ذلك في ارتفاع 12 dip.</li>
+      <li><b>الصف السفلي:</b> أربع خلايا «CPU 41° · RAM 62% · GPU 37° · FPS 60» بتسمية 6px وقيمة 9.5px، تفصلها مسافات متساوية.</li>
+      <li><b>المقاس:</b> الكبسولة 210 dip + النقطة 30 = <b>244 dip</b> فقط، أي 136 dip تحت السقف.</li>
+      <li><b>التفاعل:</b> النقر على أي خلية يفتح نافذتها/تفاصيلها، والنقر على الموسيقى يفتح اللاعب كما اليوم.</li>
+    </ul>
+    <div class="side">
+      <div class="meter-box">
+        <div class="meter-head"><span>العرض الإجمالي</span><b>244 dip</b></div>
+        <div class="meter"><span class="fill" style="width:48.8%"></span><span class="cap"></span></div>
+        <div class="meter-legend"><span>0</span><span>500 dip</span></div>
+        <p class="meter-note">تحت السقف بـ 136 dip · أقل من الحالي بـ 50%</p>
+      </div>
+      <div class="tags"><span class="tag good">أصغر مع كل القيم ظاهرة</span><span class="tag">كثافة عالية في 32 dip</span><span class="tag">يحتاج اختبار قراءة</span></div>
+    </div>
+  </div>
+  <div class="tb-scroll">
+    <div class="taskbar" role="img" aria-label="فكرة 4: لوحة الصفين">
+      <div class="tb-tray"><div class="tb-clock"><b>9:41 PM</b><span>15/12/2026</span></div><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-wifi"/></svg><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-vol"/></svg><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-chevron"/></svg></div>
+      <div class="tb-deskband"><span>↓ <b>18.2 KB/s</b></span><span>↑ <b>2.4 KB/s</b></span></div>
+      <div class="tb-strip">
+        <div class="pill dot"><i></i></div>
+        <div class="pill dash">
+          <div class="dash-row">
+            <div class="dash-net"><span class="tri up"></span><b>0.4M</b><span class="tri down"></span><b>2.4M</b></div>
+            <span class="dash-sep"></span>
+            <div class="dash-music">
+              <span class="mbtn"><svg viewBox="0 0 16 16"><use href="#ic-prev"/></svg></span>
+              <span class="mbtn play"><svg viewBox="0 0 16 16"><use href="#ic-play"/></svg></span>
+              <span class="mbtn"><svg viewBox="0 0 16 16"><use href="#ic-next"/></svg></span>
+              <span class="music-count">1/5</span>
+              <span class="music-prog"><i></i></span>
+            </div>
+          </div>
+          <div class="dash-row">
+            <div class="dash-cells">
+              <span class="dcell"><b>CPU</b><span>41°</span></span>
+              <span class="dcell"><b>RAM</b><span>62%</span></span>
+              <span class="dcell"><b>GPU</b><span>37°</span></span>
+              <span class="dcell"><b>FPS</b><span>60</span></span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="tb-tasks"><div class="tb-app active folder"><svg viewBox="0 0 16 16"><use href="#ic-folder"/></svg>Explorer</div><div class="tb-app edge"><svg viewBox="0 0 16 16"><use href="#ic-globe"/></svg>Edge</div><div class="tb-app settings"><svg viewBox="0 0 16 16"><use href="#ic-settings"/></svg>Settings</div><div class="tb-app notes"><svg viewBox="0 0 16 16"><use href="#ic-doc"/></svg>Notes</div><div class="tb-app"><svg viewBox="0 0 16 16"><use href="#ic-search"/></svg>Search</div></div>
+      <div class="tb-start"><svg viewBox="0 0 16 16"><use href="#ic-start"/></svg></div>
+    </div>
+  </div>
+</article>
+<article class="card" id="idea-5">
+  <div class="idea-head"><div class="num">5</div><div class="idea-title"><h2>شريط أيقونات هادئ يتوسّع عند التمرير <span class="badge">أكبر مساحة للمهام</span></h2><div class="en">Calm Icon Rail + Hover Peek</div></div></div>
+  <p class="summary">في وضع الراحة يظهر النقطة + ست أيقونات حيّة صغيرة فقط، مع نقطة لون صغيرة تحت كل أيقونة تدل على حالتها. عند التمرير أو النقر فوق الشريط تظهر لوحة عائمة فوق شريط المهام تعرض الكبسولات الكاملة القابلة للقراءة، فلا يحتجز الشريط إلا ≈210 dip طوال الوقت.</p>
+  <div class="cols">
+    <ul class="detail">
+      <li><b>وضع الراحة (210 dip):</b> النقطة 30 dip + ست كبسولات أيقونات 26 dip (أيقونة 14px + نقطة حالة 4px بلون Accent/Ok/Warn).</li>
+      <li><b>عند التمرير/النقر:</b> لوحة عائمة بارتفاع كبسولة واحدة تعرض الشبكة والموسيقى والحساسات الأربعة بقيمها الكاملة، فوق الشريط دون أن تحرّك أزرار المهام.</li>
+      <li><b>التفاعل:</b> النقر على أيقونة يفتح نافذتها مباشرة، والنقر على اللوحة يثبّتها مؤقتاً؛ يمكن تثبيت التوسيع دائماً من الإعدادات.</li>
+      <li><b>الميزة:</b> تحرّر نحو 170 dip إضافية لأزرار المهام، وتختفي الحاجة إلى الطي أو ⋯ نهائياً.</li>
+    </ul>
+    <div class="side">
+      <div class="meter-box">
+        <div class="meter-head"><span>عرض الشريط في الراحة</span><b>210 dip</b></div>
+        <div class="meter"><span class="fill" style="width:42%"></span><span class="cap"></span></div>
+        <div class="meter-legend"><span>0</span><span>500 dip</span></div>
+        <p class="meter-note">تحت السقف بـ 170 dip · أقل من الحالي بـ 57% · اللوحة طافية لا تضيف عرضاً</p>
+      </div>
+      <div class="tags"><span class="tag good">أكبر مساحة للمهام</span><span class="tag">القيم عند الطلب</span><span class="tag">تحتاج تعوّداً على التمرير</span></div>
+    </div>
+  </div>
+  <div class="tb-scroll">
+    <div class="stage compact-pad">
+      <div class="peek-panel" style="left:236px">
+        <div class="peek-label">Expanded panel · hover / click</div>
+        <div class="peek-widgets">
+          <div class="pill net tight" style="width:92px;font-size:9.5px"><div class="net-row"><span class="tri up"></span><b>2.4 KB/s</b></div><div class="net-row"><span class="tri down"></span><b>18.2 KB/s</b></div></div>
+          <div class="pill music" style="width:106px"><div class="music-top"><span class="mbtn"><svg viewBox="0 0 16 16"><use href="#ic-prev"/></svg></span><span class="mbtn play"><svg viewBox="0 0 16 16"><use href="#ic-play"/></svg></span><span class="mbtn"><svg viewBox="0 0 16 16"><use href="#ic-next"/></svg></span><span class="music-count">1/5</span></div><div class="music-prog"><i></i></div></div>
+          <div class="pill sensor" style="width:54px"><span class="lbl">CPU</span><span class="val">41°</span></div>
+          <div class="pill sensor" style="width:54px"><span class="lbl">RAM</span><span class="val">62%</span></div>
+          <div class="pill sensor" style="width:54px"><span class="lbl">GPU</span><span class="val">37°</span></div>
+          <div class="pill sensor" style="width:54px"><span class="lbl">FPS</span><span class="val">60</span></div>
+        </div>
+        <i class="peek-caret"></i>
+      </div>
+      <div class="taskbar" role="img" aria-label="فكرة 5: شريط أيقونات هادئ مع لوحة منسدلة">
+        <div class="tb-tray"><div class="tb-clock"><b>9:41 PM</b><span>15/12/2026</span></div><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-wifi"/></svg><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-vol"/></svg><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-chevron"/></svg></div>
+        <div class="tb-deskband"><span>↓ <b>18.2 KB/s</b></span><span>↑ <b>2.4 KB/s</b></span></div>
+        <div class="tb-strip">
+          <div class="pill dot"><i></i></div>
+          <div class="pill rail"><svg viewBox="0 0 16 16"><use href="#ic-net"/></svg><i class="sdot"></i></div>
+          <div class="pill rail"><svg viewBox="0 0 16 16"><use href="#ic-music"/></svg><i class="sdot ok"></i></div>
+          <div class="pill rail"><svg viewBox="0 0 16 16"><use href="#ic-cpu"/></svg><i class="sdot warn"></i></div>
+          <div class="pill rail"><svg viewBox="0 0 16 16"><use href="#ic-ram"/></svg><i class="sdot"></i></div>
+          <div class="pill rail"><svg viewBox="0 0 16 16"><use href="#ic-gpu"/></svg><i class="sdot ok"></i></div>
+          <div class="pill rail"><svg viewBox="0 0 16 16"><use href="#ic-fps"/></svg><i class="sdot"></i></div>
+        </div>
+        <div class="tb-tasks"><div class="tb-app active folder"><svg viewBox="0 0 16 16"><use href="#ic-folder"/></svg>Explorer</div><div class="tb-app edge"><svg viewBox="0 0 16 16"><use href="#ic-globe"/></svg>Edge</div><div class="tb-app settings"><svg viewBox="0 0 16 16"><use href="#ic-settings"/></svg>Settings</div><div class="tb-app notes"><svg viewBox="0 0 16 16"><use href="#ic-doc"/></svg>Notes</div><div class="tb-app"><svg viewBox="0 0 16 16"><use href="#ic-search"/></svg>Search</div></div>
+        <div class="tb-start"><svg viewBox="0 0 16 16"><use href="#ic-start"/></svg></div>
+      </div>
+    </div>
+  </div>
+</article>
+
+<article class="card" id="idea-6">
+  <div class="idea-head"><div class="num">6</div><div class="idea-title"><h2>خانة التركيز الذكية <span class="badge">مراقبة ذكية</span></h2><div class="en">Smart Focus Slot</div></div></div>
+  <p class="summary">تبقى الشبكة والموسيقى مضغوطتين، وتحل كبسولة واحدة صغيرة محل الحساسات الأربعة: تعرض تلقائياً «المؤشر الأهم الآن» (أعلى حمل أو حرارة) أو تتبدل كل 4 ثوانٍ، مع أربع نقاط صغيرة تدل على موضعها. التمرير أو النقر يفتح لوحة صغيرة تعرض الحساسات الأربعة معاً.</p>
+  <div class="cols">
+    <ul class="detail">
+      <li><b>خانة التركيز (68 dip):</b> عنوان صغير + قيمة، وأسفلها 4 نقاط؛ النقطة النشطة أطول بلون Accent. التبديل التلقائي كل 4 ثوانٍ أو تثبيت مؤشر بالنقر.</li>
+      <li><b>الاختيار الذكي:</b> يمكن أن تعرض تلقائياً الأكثر إثارة للانتباه (حرارة CPU مرتفعة، أو GPU عند الألعاب، أو FPS أثناء نافذة متحركة).</li>
+      <li><b>الشبكة والموسيقى:</b> 84 dip لكل منهما بوحدات مختصرة وبلا عدّاد موسيقى داخل الكبسولة.</li>
+      <li><b>لوحة التفاصيل:</b> شبكة 2×2 تظهر الأربعة معاً (CPU · RAM · GPU · FPS) عند التمرير أو النقر، فلا تُفقد أي معلومة.</li>
+    </ul>
+    <div class="side">
+      <div class="meter-box">
+        <div class="meter-head"><span>العرض الإجمالي</span><b>264 dip</b></div>
+        <div class="meter"><span class="fill" style="width:52.8%"></span><span class="cap"></span></div>
+        <div class="meter-legend"><span>0</span><span>500 dip</span></div>
+        <p class="meter-note">تحت السقف بـ 116 dip · أقل من الحالي بـ 46%</p>
+      </div>
+      <div class="tags"><span class="tag good">كل المعلومات على بعد تمرير</span><span class="tag">الأربعة ليسوا ظاهرين دائماً</span><span class="tag">مناسب لمن يريد «الأهم الآن»</span></div>
+    </div>
+  </div>
+  <div class="tb-scroll">
+    <div class="stage">
+      <div class="peek-panel focus-peek" style="left:326px">
+        <div class="peek-label">All sensors · hover / click</div>
+        <div class="mini-grid">
+          <div class="mini-stat hot"><b>CPU</b><span>41°</span></div>
+          <div class="mini-stat"><b>RAM</b><span>62%</span></div>
+          <div class="mini-stat"><b>GPU</b><span>37°</span></div>
+          <div class="mini-stat"><b>FPS</b><span>60</span></div>
+        </div>
+        <i class="peek-caret" style="left:104px"></i>
+      </div>
+      <div class="taskbar" role="img" aria-label="فكرة 6: خانة التركيز الذكية مع لوحة الحساسات">
+        <div class="tb-tray"><div class="tb-clock"><b>9:41 PM</b><span>15/12/2026</span></div><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-wifi"/></svg><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-vol"/></svg><svg class="ticon" viewBox="0 0 16 16"><use href="#ic-chevron"/></svg></div>
+        <div class="tb-deskband"><span>↓ <b>18.2 KB/s</b></span><span>↑ <b>2.4 KB/s</b></span></div>
+        <div class="tb-strip">
+          <div class="pill dot tight"><i></i></div>
+          <div class="pill net tight" style="width:80px;font-size:9.5px"><div class="net-row"><span class="tri up"></span><b>0.4M</b></div><div class="net-row"><span class="tri down"></span><b>2.4M</b></div></div>
+          <div class="pill music tight" style="width:80px"><div class="music-top"><span class="mbtn"><svg viewBox="0 0 16 16"><use href="#ic-prev"/></svg></span><span class="mbtn play"><svg viewBox="0 0 16 16"><use href="#ic-play"/></svg></span><span class="mbtn"><svg viewBox="0 0 16 16"><use href="#ic-next"/></svg></span></div><div class="music-prog"><i></i></div></div>
+          <div class="pill focus"><div class="focus-top"><span class="lbl">CPU</span><span class="val">41°</span></div><div class="pager"><i class="on"></i><i></i><i></i><i></i></div></div>
+        </div>
+        <div class="tb-tasks"><div class="tb-app active folder"><svg viewBox="0 0 16 16"><use href="#ic-folder"/></svg>Explorer</div><div class="tb-app edge"><svg viewBox="0 0 16 16"><use href="#ic-globe"/></svg>Edge</div><div class="tb-app settings"><svg viewBox="0 0 16 16"><use href="#ic-settings"/></svg>Settings</div><div class="tb-app notes"><svg viewBox="0 0 16 16"><use href="#ic-doc"/></svg>Notes</div><div class="tb-app"><svg viewBox="0 0 16 16"><use href="#ic-search"/></svg>Search</div></div>
+        <div class="tb-start"><svg viewBox="0 0 16 16"><use href="#ic-start"/></svg></div>
+      </div>
+    </div>
+  </div>
+</article>
+<section class="card" id="compare">
+  <div class="idea-head"><div class="num">∑</div><div class="idea-title"><h2>مقارنة سريعة</h2><div class="en">Six ideas at a glance</div></div></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>الفكرة</th><th>العرض مع كل الوحدات</th><th>مقابل الحالي (492)</th><th>كل القيم ظاهرة؟</th><th>ملاحظة</th></tr></thead>
+      <tbody>
+        <tr><td><b>الحالي</b></td><td class="n" style="color:var(--danger)">492 dip خام / سقف 380</td><td class="n">—</td><td>لا، الطرف يُقتطع</td><td>الطي إلى ⋯ يتجاوز السقف</td></tr>
+        <tr><td><b>1 — كبسولات مضغوطة</b></td><td class="n">360 dip</td><td class="n">−27%</td><td class="ok">نعم</td><td>أقرب للحالي وأقل تدخّل</td></tr>
+        <tr><td><b>2 — رصيف القياس الموحّد</b></td><td class="n">350 dip</td><td class="n">−29%</td><td class="ok">نعم داخل رصيف واحد</td><td>أفضل توازن بين القراءة والمساحة</td></tr>
+        <tr><td><b>3 — كبسولات الأيقونات</b></td><td class="n">358 dip</td><td class="n">−27%</td><td class="warn">القيم نعم، الأسماء في التلميح</td><td>يحتاج حفظ رموز الأيقونات</td></tr>
+        <tr><td><b>4 — لوحة الصفّين</b></td><td class="n">244 dip</td><td class="n">−50%</td><td class="ok">نعم في صفّين</td><td>أقصى توفير مع بقاء القيم ظاهرة</td></tr>
+        <tr><td><b>5 — شريط أيقونات هادئ</b></td><td class="n">210 dip (الراحة)</td><td class="n">−57%</td><td class="warn">عند التمرير/النقر</td><td>أكبر مساحة لأزرار المهام</td></tr>
+        <tr><td><b>6 — خانة التركيز الذكية</b></td><td class="n">264 dip</td><td class="n">−46%</td><td class="warn">الأهم + لوحة بالكل</td><td>مراقبة ذكية بلمحة</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note">كل الأفكار تحافظ على النقطة كمدخل وحيد، وعلى حجز المساحة من جهة الصينية، وعلى فتح النوافذ بالنقر والتلميحات التفصيلية. <b>للترشيح:</b> الفكرة 2 أو 3 إن أردت إبقاء القيم ظاهرة دائماً بأقل تغيير بصري، والفكرة 4 إن كان توفير المساحة هو الأولوية مع بقاء كل القيم، والفكرة 5 إن أردت أكبر مساحة ممكنة لأزرار المهام.</div>
+  <p class="fineprint">هذه الصفحة عرض تصميمي (HTML/CSS فقط) ولا تتصل بكود Adawat ولا تعدّل عليه. المقاسات تقديرية بالـ dip وتشمل النقطة والهوامش، والقيم (41° · 62% · 37° · 60 · 1/5) أمثلة ثابتة للتوضيح.</p>
+</section>
+</div>
+<script>
+(function () {
+  var root = document.documentElement;
+  function press(attr, value) {
+    document.querySelectorAll('[' + attr + ']').forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute(attr) === value ? 'true' : 'false');
+    });
+  }
+  function setTheme(v) { root.setAttribute('data-theme', v); press('data-set-theme', v); }
+  function setMode(v) { root.setAttribute('data-mode', v); press('data-set-mode', v); }
+  document.querySelectorAll('[data-set-theme]').forEach(function (b) {
+    b.addEventListener('click', function () { setTheme(b.getAttribute('data-set-theme')); });
+  });
+  document.querySelectorAll('[data-set-mode]').forEach(function (b) {
+    b.addEventListener('click', function () { setMode(b.getAttribute('data-set-mode')); });
+  });
+  setTheme(root.getAttribute('data-theme') || 'graphite');
+  setMode(root.getAttribute('data-mode') || 'light');
+})();
+</script>
+</body>
+</html>

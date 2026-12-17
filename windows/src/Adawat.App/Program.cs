@@ -10,27 +10,29 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // The elevated sensor helper has no UI, no single-instance mutex and no WPF application.
+        if (args.Length > 0 && args[0] == "--sensor-helper") return SensorHelperRuntime.Run(args);
+
         // Test and documentation modes render a window to a picture and exit; they never touch the running app.
         if (args.Length > 0 && args[0].StartsWith("--snapshot"))
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             return Snapshots.Run(app, args);
         }
-        using var single = new Mutex(true, "Local\\Adawat.SingleInstance", out var first);
+        using var single = new Mutex(true, SensorHelper.InstanceMutexName, out var first);
         if (!first) return 0;
         var main = new AdawatApp();
         return main.Run();
     }
 }
 
-/// <summary>The tray app: watches drags, shows the wheel, and owns the tray icon, Floats and tool windows.</summary>
+/// <summary>The taskbar app: watches drags, shows the wheel, and owns the taskbar strip, Floats and tool windows.</summary>
 public sealed class AdawatApp : Application
 {
     private readonly DragMonitor _drags = new();
     private WheelWindow? _wheel;
-    private Tray? _tray;
 
-    /// <summary>The drag wheel, shared with the taskbar readout for file drops.</summary>
+    /// <summary>The drag wheel, shared with the taskbar strip for file drops.</summary>
     public static WheelWindow? SharedWheel { get; private set; }
 
     public AdawatApp()
@@ -53,6 +55,8 @@ public sealed class AdawatApp : Application
         Theme.ApplyFromSettings();
         UI.InstallThemeResources();
         NetworkMonitor.Start();
+        SystemMonitor.Start();
+        SensorHelper.StartIfEnabled();
         _wheel = new WheelWindow();
         SharedWheel = _wheel;
         _drags.IsWheelActive = () => _wheel?.IsWheelShown == true;
@@ -90,21 +94,50 @@ public sealed class AdawatApp : Application
             var dialog = new Microsoft.Win32.OpenFolderDialog { Title = L10n.T($"Choose where to move {(files.Count == 1 ? Path.GetFileName(files[0]) : L10n.T($"{files.Count} items"))}") };
             return dialog.ShowDialog() == true ? dialog.FolderName : null;
         }));
-        _tray = new Tray();
         GlobalHotkeys.Start();
         TaskbarMonitor.Refresh();
+        SensorOverlay.Refresh();
+        AlertMonitor.Start();
         if (!Settings.Current.HasSeenWelcome) WelcomeWindow.Present();
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
-        TaskbarMonitor.Stop(restoreTray: false);
-        _wheel?.FlushSettings();
+        // One failure must never leave a helper, timer or global hook alive after Adawat closes.
+        Step("floats", Floats.CloseAll);
+        Step("quick wheel", Wheel.QuickWheel.Shutdown);
+        Step("taskbar strip", TaskbarMonitor.Stop);
+        Step("alert monitor", AlertMonitor.Stop);
+        Step("alert notifier", AlertNotifier.Shutdown);
+        Step("sensor overlay", SensorOverlay.Stop);
+        Step("music", MusicPlayer.Shutdown);
+        Step("wheel settings", () => _wheel?.FlushSettings());
+        Step("wheel window", () =>
+        {
+            if (_wheel is { } wheel) WindowLifecycle.CloseOnce(wheel);
+        });
         SharedWheel = null;
-        GlobalHotkeys.Stop();
-        NetworkMonitor.Stop();
-        _drags.Dispose();
-        _tray?.Dispose();
+        Step("global hotkeys", GlobalHotkeys.Stop);
+        Step("network monitor", NetworkMonitor.Stop);
+        Step("storage monitor", StorageMonitor.Stop);
+        Step("system monitor", SystemMonitor.Stop);
+        // Stops the elevated helper, PresentMon and the running logon-task instance before the UI
+        // process goes away; the task definition stays for the next logon.
+        Step("sensor helper", SensorHelper.ShutdownForAppExit);
+        Step("sensor bridge", SensorBridge.Stop);
+        Step("drag hook", _drags.Dispose);
         base.OnExit(e);
+    }
+
+    private static void Step(string name, Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"shutdown: {name} failed: {ex.Message}");
+        }
     }
 }

@@ -15,59 +15,105 @@ using Path = System.Windows.Shapes.Path;
 namespace Adawat.App;
 
 /// <summary>
-/// The two-line upload/download readout. It is a real child window of the taskbar, not a floating
-/// window above it: Explorer clips, moves and hides it together with the bar, including when the
-/// bar auto-hides or the screen layout changes. Explorer restart is handled by rebuilding the child.
+/// The taskbar companion strip: a real child window of the taskbar that carries the network rates,
+/// the music transport, the CPU/GPU/memory readers and the accent dot. It is not a floating window
+/// above the bar: Explorer clips, moves and hides it together with the bar, including when the bar
+/// auto-hides. Explorer restart is handled by rebuilding the child.
 /// </summary>
 public static class TaskbarMonitor
 {
-    private const int DefaultDipWidth = 104;
-    internal const double WidthChrome = 54;
+    internal const double DotWidth = 30;
+    internal const double BarHeight = 40;
+    private const double MaxStripDip = 380;
 
     private static HwndSource? _source;
     private static TaskbarMonitorView? _view;
     private static DispatcherTimer? _watch;
     private static DispatcherTimer? _defer;
     private static IntPtr _taskbar;
+    private static bool _floating;
     private static bool _fast;
-    private static double _dipWidth = DefaultDipWidth;
+    private static double _dipWidth = DotWidth;
 
-    // The task-button strip is widened back into place when the readout leaves. These values are
-    // learned from Explorer, not assumed: task-button widths change with the number of buttons.
+    // The task-button strip is widened back into place when the readout leaves. The target width
+    // comes from the tray-side edge of the bar, not from a width learned earlier: hiding a deskband
+    // (NetBalancer) changes that edge while the app is running.
     private static IntPtr _task;
-    private static int _taskBaseWidth;
-    private static int _taskAppliedWidth;
     private static bool _taskOnLeft;
+
+    /// <summary>
+    /// The strip lives in a bare <see cref="HwndSource"/> and not in a Window, so WPF never forwards
+    /// Application-resource invalidation to it: after a theme switch its capsules and glyphs kept the
+    /// old palette until Explorer rebuilt the strip. Rebuilding the view once the new snapshots are
+    /// published makes every resource reference resolve against the new theme immediately.
+    /// </summary>
+    static TaskbarMonitor()
+    {
+        Theme.Changed += () =>
+        {
+            var app = Application.Current;
+            if (app is null || app.Dispatcher.HasShutdownStarted) return;
+            // Theme.Changed fires before Theme.Publish() swaps the snapshots; run after the current
+            // dispatcher operation so a view built here already sees the new resources.
+            app.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(RebuildForTheme));
+        };
+    }
+
+    private static void RebuildForTheme()
+    {
+        var app = Application.Current;
+        if (app is null || app.Dispatcher.HasShutdownStarted || _source is null) return;
+        _view?.Stop();
+        _view = new TaskbarMonitorView();
+        try
+        {
+            _source.RootVisual = _view;
+        }
+        catch (Exception e)
+        {
+            // A source torn down in the meantime; let the next Refresh build both again.
+            Log.Write($"taskbar strip theme rebuild: {e.Message}");
+            DestroySource();
+            _view = null;
+            return;
+        }
+        Refresh();
+    }
 
     public static bool IsVisible => _source is not null && Native.IsWindowVisible(_source.Handle);
 
-    /// <summary>Adds or removes the child to match <see cref="Settings.ShowTaskbarMonitor"/>.</summary>
+    /// <summary>Rebuilds the strip to match the widget switches, then re-places and re-reserves it.</summary>
     public static void Refresh()
     {
-        if (!Settings.Current.ShowTaskbarMonitor)
-        {
-            Stop();
-            return;
-        }
-
-        var taskbar = Native.FindWindow("Shell_TrayWnd", null);
-        if (taskbar == IntPtr.Zero)
-        {
-            HideSource();
-            RestoreTaskSpace();
-            Tray.SyncMonitor(false);
-            StartWatch();
-            return;
-        }
-
         _view ??= new TaskbarMonitorView();
-        // Apply the selected text size and unit before measuring, so the window is created (and the
-        // task strip is resized) at the width the new text actually needs instead of the old 104 dip.
+        // Apply sizes and widget switches before measuring, so the window is created (and the task
+        // strip resized) at the width the new content actually needs.
         _view.Configure();
         _view.Update();
-        _dipWidth = NextWidth(_view.RequiredWidth());
 
-        if (_source is null || taskbar != _taskbar || !Native.IsWindow(_source.Handle))
+        var taskbar = Native.FindWindow("Shell_TrayWnd", null);
+        var width = _view.Fit(MaxWidthDip(taskbar));
+        _dipWidth = Math.Max(DotWidth, Math.Ceiling(width));
+
+        if (taskbar == IntPtr.Zero)
+        {
+            // No taskbar to parent to (Explorer restarting, or a shell replacement). A small
+            // floating copy in the work-area corner keeps the menu reachable instead of leaving
+            // the app with no visible entrance at all.
+            if (_source is null || !_floating || !Native.IsWindow(_source.Handle))
+            {
+                DestroySource();
+                CreateFloating();
+            }
+            if (_source is null) { StartWatch(); return; }
+            PlaceFloating();
+            _view.Start();
+            StartWatch();
+            SetFast(Settings.Current.TaskbarNetwork);
+            return;
+        }
+
+        if (_source is null || _floating || taskbar != _taskbar || !Native.IsWindow(_source.Handle))
         {
             DestroySource();
             RestoreTaskSpace();
@@ -77,7 +123,6 @@ public static class TaskbarMonitor
 
         if (_source is null)
         {
-            Tray.SyncMonitor(false);
             StartWatch();
             return;
         }
@@ -91,27 +136,15 @@ public static class TaskbarMonitor
         var reserveMs = watch.ElapsedMilliseconds;
 
         _view.Start();
-
-        // Start the follow-up timer and the fast sampler before touching the tray icon. A tray
-        // failure used to throw here and skip both, which froze the rates and left the readout
-        // covering the task buttons; neither may depend on the icon any more.
         StartWatch();
-        SetFast(true);
-
-        watch.Restart();
-        // Enforce the icon state on every refresh, not only on a change: Explorer restores the
-        // icon by itself after a taskbar restart, and the next tick must hide it again. This runs
-        // last so a slow shell call cannot delay the readout or its reservation.
-        Tray.SyncMonitor(true);
-        var trayMs = watch.ElapsedMilliseconds;
-        if (placeMs + reserveMs + trayMs >= 120)
-            Log.Write($"taskbar monitor timing: place={placeMs}ms reserve={reserveMs}ms tray={trayMs}ms width={_dipWidth:0}");
+        SetFast(Settings.Current.TaskbarNetwork);
+        if (placeMs + reserveMs >= 120)
+            Log.Write($"taskbar strip timing: place={placeMs}ms reserve={reserveMs}ms width={_dipWidth:0}");
     }
 
     /// <summary>
-    /// Waits for the menu that asked for the change to close before touching Explorer or the
-    /// notification icon. Removing the icon from inside its own tray menu makes Shell_NotifyIcon
-    /// wait on the same window that is still handling the click, which froze the switch.
+    /// Waits for the menu that asked for the change to close before touching Explorer. Resizing the
+    /// task strip from inside an open menu made the shell wait on its own window.
     /// </summary>
     public static void RefreshDeferred()
     {
@@ -133,21 +166,18 @@ public static class TaskbarMonitor
         timer.Start();
     }
 
-    /// <summary>Grows to fit the widest line at once, but requires a few dipped pixels before shrinking.</summary>
-    private static double NextWidth(double required)
+    /// <summary>The progression limit, keeping a healthy share of the bar for the task buttons.</summary>
+    private static double MaxWidthDip(IntPtr taskbar)
     {
-        var width = Math.Clamp(Math.Ceiling(required), 84, 220);
-        if (_dipWidth <= 0) return width;
-        if (width > _dipWidth + 0.5) return width;
-        if (width + 8 < _dipWidth) return width;
-        return _dipWidth;
+        if (taskbar == IntPtr.Zero || !Native.GetWindowRect(taskbar, out var bar)) return MaxStripDip;
+        var dpi = Native.GetDpiForWindow(taskbar);
+        var scale = dpi <= 0 ? 1 : dpi / 96.0;
+        var dip = (bar.Right - bar.Left) / scale;
+        return Math.Clamp(dip * 0.30, 180, MaxStripDip);
     }
 
-    /// <summary>Removes the taskbar child and stops the live readout.</summary>
-    /// <param name="restoreTray">
-    /// False while the app is exiting: briefly adding the icon then disposing it leaves a ghost.
-    /// </param>
-    public static void Stop(bool restoreTray = true)
+    /// <summary>Removes the taskbar child and stops the live strip.</summary>
+    public static void Stop()
     {
         if (_defer is not null)
         {
@@ -162,13 +192,12 @@ public static class TaskbarMonitor
             _watch.Stop();
             _watch = null;
         }
-        if (restoreTray) Tray.SyncMonitor(false);
+        DestroySource();
     }
 
     /// <summary>
-    /// Hides the child instead of destroying it. Recreating the HwndSource, its WPF visual tree and
-    /// the reservation on every tray/readout switch was the visible part of the mode-switch lag;
-    /// hiding keeps the switch to a ShowWindow and a SetWindowPos.
+    /// Hides the child instead of destroying it, so a temporary teardown costs a ShowWindow instead
+    /// of rebuilding the visual tree and the reservation.
     /// </summary>
     private static void HideSource()
     {
@@ -181,7 +210,7 @@ public static class TaskbarMonitor
         }
         catch (Exception e)
         {
-            Log.Write($"taskbar monitor hide: {e.Message}");
+            Log.Write($"taskbar strip hide: {e.Message}");
         }
     }
 
@@ -192,13 +221,33 @@ public static class TaskbarMonitor
         NetworkMonitor.SetFastSampling(fast);
     }
 
-    /// <summary>The visual used by the snapshot command, with the configured size.</summary>
-    internal static FrameworkElement Preview()
+    /// <summary>The visual used by the snapshot command, with the configured widgets or a layout override.</summary>
+    internal static FrameworkElement Preview(TaskbarLayout? layout = null, double scroll = 0)
     {
-        var view = new TaskbarMonitorView { Height = 40 };
+        SystemMonitor.Start();
+        var view = new TaskbarMonitorView(layout) { Height = BarHeight };
         view.Configure();
-        view.Width = Math.Max(DefaultDipWidth, Math.Ceiling(view.RequiredWidth()));
+        view.Update();
+        view.Width = Math.Max(DotWidth, Math.Ceiling(view.Fit(MaxStripDip)));
+        view.Start();
+        if (scroll > 0) view.PreviewScroll(scroll);
         return view;
+    }
+
+    /// <summary>The Smart Focus detail panel, detached for snapshot inspection.</summary>
+    internal static FrameworkElement? PreviewFocusPanel()
+    {
+        SystemMonitor.Start();
+        var view = new TaskbarMonitorView(TaskbarLayout.SmartFocus) { Height = BarHeight };
+        view.Configure();
+        view.Update();
+        view.Fit(MaxStripDip);
+        var panel = view.DetachFocusPanel();
+        if (panel is null) return null;
+        panel.Effect = null;
+        var frame = new Border { Padding = new Thickness(16), Child = panel };
+        frame.SetResourceReference(Border.BackgroundProperty, "Theme.Bg");
+        return frame;
     }
 
     private static void StartWatch()
@@ -214,7 +263,7 @@ public static class TaskbarMonitor
         var (x, y, width, height) = Measure(taskbar);
         if (width <= 0 || height <= 0) return;
 
-        var parameters = new HwndSourceParameters("AdawatTaskbarMonitor")
+        var parameters = new HwndSourceParameters("AdawatTaskbarStrip")
         {
             ParentWindow = taskbar,
             WindowStyle = Native.WS_CHILD | Native.WS_VISIBLE | Native.WS_CLIPSIBLINGS,
@@ -233,9 +282,48 @@ public static class TaskbarMonitor
         }
         catch (Exception e)
         {
-            Log.Write($"taskbar monitor: {e.Message}");
+            Log.Write($"taskbar strip: {e.Message}");
             DestroySource();
         }
+    }
+
+    /// <summary>A borderless, non-activating copy for when Explorer is not available to parent to.</summary>
+    private static void CreateFloating()
+    {
+        var parameters = new HwndSourceParameters("AdawatTaskbarStrip")
+        {
+            WindowStyle = unchecked((int)0x80000000) | Native.WS_VISIBLE,
+            ExtendedWindowStyle = Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW | Native.WS_EX_TOPMOST,
+            PositionX = 0,
+            PositionY = 0,
+            Width = (int)Math.Round(_dipWidth * 1.25),
+            Height = (int)Math.Round(BarHeight * 1.25),
+        };
+        try
+        {
+            _source = new HwndSource(parameters) { RootVisual = _view };
+            _floating = true;
+        }
+        catch (Exception e)
+        {
+            Log.Write($"taskbar strip fallback: {e.Message}");
+            DestroySource();
+        }
+    }
+
+    private static void PlaceFloating()
+    {
+        var source = _source;
+        if (source is null) return;
+        var dpi = Native.GetDpiForWindow(source.Handle);
+        var scale = dpi <= 0 ? 1 : dpi / 96.0;
+        var area = SystemParameters.WorkArea;
+        var width = (int)Math.Round(_dipWidth * scale);
+        var height = (int)Math.Round(BarHeight * scale);
+        var x = (int)Math.Round(area.Right * scale) - width - (int)Math.Round(12 * scale);
+        var y = (int)Math.Round(area.Bottom * scale) - height - (int)Math.Round(10 * scale);
+        Native.SetWindowPos(source.Handle, Native.HWND_TOP, x, y, width, height,
+            Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
     }
 
     private static void DestroySource()
@@ -244,6 +332,7 @@ public static class TaskbarMonitor
         if (_source is null) return;
         try { _source.Dispose(); } catch { }
         _source = null;
+        _floating = false;
     }
 
     private static void Place(IntPtr taskbar)
@@ -257,9 +346,11 @@ public static class TaskbarMonitor
     }
 
     /// <summary>
-    /// Finds the free strip next to the tray, after the leading taskbar child (another deskband
-    /// such as NetBalancer's). The taskbar and its children use physical pixels, and the RTL
-    /// taskbar mirrors child X coordinates, so the result is converted back for CreateWindowEx.
+    /// Finds the free strip on the tray side of the taskbar, after any deskband that is docked
+    /// against the tray (NetBalancer, for example). The readout belongs next to the tray, not on
+    /// the Start side: when such a deskband is hidden the strip must stay on the tray edge instead
+    /// of jumping across the task list. The taskbar and its children use physical pixels, and the
+    /// RTL taskbar mirrors child X coordinates, so the result is converted back for CreateWindowEx.
     /// </summary>
     private static (int X, int Y, int Width, int Height) Measure(IntPtr taskbar)
     {
@@ -278,15 +369,11 @@ public static class TaskbarMonitor
         var rebar = Native.FindWindowEx(taskbar, IntPtr.Zero, "ReBarWindow32", null);
         if (rebar != IntPtr.Zero && Native.GetWindowRect(rebar, out var rb))
         {
-            var sibling = LeadingSibling(rebar, rtl);
-            if (sibling != IntPtr.Zero && Native.GetWindowRect(sibling, out var sr))
-            {
-                desired = rtl ? sr.Right - bar.Left + 4 : sr.Left - bar.Left - width - 4;
-            }
-            else
-            {
-                desired = rtl ? rb.Left - bar.Left + 4 : rb.Right - bar.Left - width - 4;
-            }
+            // The tray edge is the left edge in an RTL bar and the right edge otherwise. Only
+            // deskbands on that side push the readout inward; a toolbar dragged to the Start side
+            // must not drag the readout with it.
+            var edge = TraySideEdge(rebar, rtl, rb.Left, rb.Right);
+            desired = rtl ? edge - bar.Left + 4 : edge - bar.Left - width - 4;
         }
 
         desired = Math.Clamp(desired, 0, Math.Max(0, barWidth - width));
@@ -295,30 +382,40 @@ public static class TaskbarMonitor
         return (x, 0, width, height);
     }
 
-    private static IntPtr LeadingSibling(IntPtr parent, bool rtl)
+    /// <summary>
+    /// The physical edge where the tray-side deskband cluster ends. The task list is ignored: it is
+    /// always present and must be pushed aside by <see cref="ReserveTaskSpace"/>, not mistaken for
+    /// a deskband that owns the spot next to the tray.
+    /// </summary>
+    private static int TraySideEdge(IntPtr rebar, bool rtl, int rebarLeft, int rebarRight)
     {
-        var best = IntPtr.Zero;
-        var edge = rtl ? int.MaxValue : int.MinValue;
+        var trayEdge = rtl ? rebarLeft : rebarRight;
+        var mid = rebarLeft + (rebarRight - rebarLeft) / 2;
+        var task = Native.FindWindowEx(rebar, IntPtr.Zero, "MSTaskSwWClass", null);
+        var edge = trayEdge;
+
         var child = IntPtr.Zero;
-        while ((child = Native.FindWindowEx(parent, child, null, null)) != IntPtr.Zero)
+        while ((child = Native.FindWindowEx(rebar, child, null, null)) != IntPtr.Zero)
         {
-            if (!Native.IsWindowVisible(child) || !Native.GetWindowRect(child, out var r)) continue;
+            if (child == task || !Native.IsWindowVisible(child)) continue;
+            if (!Native.GetWindowRect(child, out var r)) continue;
             if (r.Right - r.Left < 10) continue;
-            var candidate = rtl ? r.Left : r.Right;
-            if ((rtl && candidate < edge) || (!rtl && candidate > edge))
-            {
-                best = child;
-                edge = candidate;
-            }
+            // A wide deskband can cross the midpoint; classify it by its tray-side edge.
+            if (rtl ? r.Left >= mid : r.Right <= mid) continue;
+            if (rtl ? r.Right <= trayEdge : r.Left >= trayEdge) continue;
+
+            var inner = rtl ? r.Right : r.Left;
+            if (rtl ? inner > edge : inner < edge) edge = inner;
         }
-        return best;
+
+        return edge;
     }
 
     /// <summary>
     /// Takes the strip under the readout away from the task-button list, so a task button cannot
-    /// be drawn underneath it. The list keeps its outer edge and gives up width on the side that
-    /// meets the readout. Explorer may reset that width when buttons change or when it rebuilds
-    /// the bar, in which case the next refresh reserves it again.
+    /// be drawn underneath it. The list keeps its far edge and gives up width on the side that
+    /// meets the readout. The width it can grow back to is measured against the tray-side edge of
+    /// the bar each time, so hiding or showing a deskband cannot leave a stale size behind.
     /// </summary>
     private static void ReserveTaskSpace(IntPtr taskbar)
     {
@@ -338,49 +435,34 @@ public static class TaskbarMonitor
         var gap = (int)Math.Round(6 * scale);
         var minWidth = (int)Math.Round(120 * scale);
         var monitorOnLeft = (mr.Left + mr.Right) / 2 < (tr.Left + tr.Right) / 2;
-
-        if (_task != task)
-        {
-            _task = task;
-            _taskBaseWidth = width;
-            _taskAppliedWidth = width;
-        }
-        else if (width > _taskBaseWidth + 2)
-        {
-            // Explorer widened the list for new buttons while we were away; that is the new base.
-            _taskBaseWidth = width;
-        }
+        _task = task;
         _taskOnLeft = monitorOnLeft;
 
-        // The strip keeps its far edge, so the free room on the readout side sets its width. Capping
-        // at the learned base width lets the buttons grow back when the readout or its font shrinks.
-        var room = monitorOnLeft ? tr.Right - mr.Right - gap : mr.Left - tr.Left - gap;
-        var newWidth = Math.Clamp(room, minWidth, Math.Max(minWidth, _taskBaseWidth));
-        if (newWidth <= 0) return;
-
-        if (Math.Abs(width - newWidth) <= 2) return;
         var rtl = ((long)Native.GetWindowLongPtr(taskbar, Native.GWL_EXSTYLE) & Native.WS_EX_LAYOUTRTL) != 0;
+        var trayEdge = TraySideEdge(rebar, rtl, rb.Left, rb.Right);
+        var full = rtl ? tr.Right - (trayEdge + gap) : (trayEdge - gap) - tr.Left;
+        if (full <= 0) return;
+
+        var room = monitorOnLeft ? tr.Right - mr.Right - gap : mr.Left - tr.Left - gap;
+        var newWidth = Math.Clamp(room, minWidth, Math.Max(minWidth, full));
+        if (Math.Abs(width - newWidth) <= 2) return;
+
         var x = rtl
             ? (monitorOnLeft ? rb.Right - tr.Right : rb.Right - (tr.Left + newWidth))
             : (monitorOnLeft ? tr.Right - newWidth - rb.Left : tr.Left - rb.Left);
         Native.SetWindowPos(task, IntPtr.Zero, x, tr.Top - rb.Top, newWidth, height,
             Native.SWP_NOACTIVATE | Native.SWP_NOZORDER | Native.SWP_NOSENDCHANGING);
-        _taskAppliedWidth = newWidth;
     }
 
     /// <summary>Gives the task-button list its width back when the readout is removed.</summary>
     private static void RestoreTaskSpace()
     {
         var task = _task;
-        var baseWidth = _taskBaseWidth;
-        var applied = _taskAppliedWidth;
         var onLeft = _taskOnLeft;
         _task = IntPtr.Zero;
-        _taskBaseWidth = 0;
-        _taskAppliedWidth = 0;
         _taskOnLeft = false;
 
-        if (task == IntPtr.Zero || baseWidth <= applied + 2 || !Native.IsWindow(task)) return;
+        if (task == IntPtr.Zero || !Native.IsWindow(task)) return;
         var taskbar = Native.FindWindow("Shell_TrayWnd", null);
         if (taskbar == IntPtr.Zero) return;
         var rebar = Native.FindWindowEx(taskbar, IntPtr.Zero, "ReBarWindow32", null);
@@ -389,8 +471,14 @@ public static class TaskbarMonitor
         var height = tr.Bottom - tr.Top;
         if (height <= 0) return;
 
-        var width = Math.Min(baseWidth, rb.Right - rb.Left);
+        var scale = DpiScale(taskbar);
+        var gap = (int)Math.Round(6 * scale);
         var rtl = ((long)Native.GetWindowLongPtr(taskbar, Native.GWL_EXSTYLE) & Native.WS_EX_LAYOUTRTL) != 0;
+        var trayEdge = TraySideEdge(rebar, rtl, rb.Left, rb.Right);
+        var full = rtl ? tr.Right - (trayEdge + gap) : (trayEdge - gap) - tr.Left;
+        if (full <= 0) return;
+
+        var width = Math.Min(full, rb.Right - rb.Left);
         var x = rtl
             ? (onLeft ? rb.Right - tr.Right : rb.Right - (tr.Left + width))
             : (onLeft ? tr.Right - width - rb.Left : tr.Left - rb.Left);
@@ -402,277 +490,5 @@ public static class TaskbarMonitor
     {
         var dpi = Native.GetDpiForWindow(window);
         return dpi <= 0 ? 1 : dpi / 96.0;
-    }
-}
-
-/// <summary>The two-row readout drawn inside the taskbar child.</summary>
-internal sealed class TaskbarMonitorView : Grid
-{
-    private const double DragUp = 18;
-
-    private readonly Border _pill;
-    private readonly Ellipse _dot;
-    private readonly Path _upArrow;
-    private readonly Path _downArrow;
-    private readonly TextBlock _upText;
-    private readonly TextBlock _downText;
-    private readonly DispatcherTimer _timer;
-    private Point? _pressed;
-    private bool _dragged;
-    private bool _hover;
-    private string _tip = "";
-
-    public TaskbarMonitorView()
-    {
-        FlowDirection = FlowDirection.LeftToRight;
-        Background = Brushes.Transparent;
-        AllowDrop = true;
-
-        _dot = new Ellipse
-        {
-            Width = 10, Height = 10,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 10, 0),
-        };
-
-        _upArrow = Arrow(up: true);
-        _downArrow = Arrow(up: false);
-
-        _upText = Small();
-        _downText = Small();
-
-        var rows = new Grid();
-        rows.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        rows.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        AddRow(rows, 0, _upArrow, _upText);
-        AddRow(rows, 1, _downArrow, _downText);
-
-        var content = new Grid { Margin = new Thickness(7, 2, 7, 2) };
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        content.Children.Add(_dot);
-        Grid.SetColumn(rows, 1);
-        content.Children.Add(rows);
-
-        _pill = new Border
-        {
-            Child = content,
-            CornerRadius = new CornerRadius(6),
-            BorderThickness = new Thickness(1),
-            Margin = new Thickness(2),
-            SnapsToDevicePixels = true,
-        };
-        Children.Add(_pill);
-
-        // Two updates a second, matching the fast sampler, so the readout follows NetBalancer
-        // instead of showing a three-second average.
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        _timer.Tick += (_, _) => Update();
-
-        Theme.Changed += ApplyTheme;
-        ApplyTheme();
-        Update();
-
-        MouseLeftButtonDown += OnLeftDown;
-        MouseMove += OnMouseMove;
-        MouseLeftButtonUp += OnLeftUp;
-        MouseRightButtonUp += (_, e) => { OpenMenu(); e.Handled = true; };
-
-        DragEnter += (_, e) => HandleDragEnter(e);
-        DragOver += (_, e) =>
-        {
-            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-            e.Effects = DragDropEffects.Copy;
-            e.Handled = true;
-        };
-        DragLeave += (_, _) => SetHover(false);
-        Drop += (_, e) => HandleDrop(e);
-    }
-
-    public void Start()
-    {
-        Update();
-        if (!_timer.IsEnabled) _timer.Start();
-    }
-
-    public void Stop() => _timer.Stop();
-
-    /// <summary>Applies the chosen text size before the window is measured or shown.</summary>
-    public void Configure()
-    {
-        var size = Math.Clamp(Settings.Current.TaskbarReadoutFontSize, 8, 13);
-        _upText.FontSize = size;
-        _downText.FontSize = size;
-        // The two rows share the bar's height; tighter margins keep the largest sizes from clipping.
-        _pill.Padding = new Thickness(0, size >= 12 ? 0 : 1, 0, size >= 12 ? 0 : 1);
-    }
-
-    /// <summary>
-    /// Width the readout needs so neither speed is trimmed, including the dot, arrows and padding.
-    /// Measured from representative values because the live numbers change twice a second.
-    /// </summary>
-    public double RequiredWidth(double pixelsPerDip = 0)
-    {
-        var typeface = new Typeface(Theme.Font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
-        var dip = pixelsPerDip;
-        if (dip <= 0)
-        {
-            var dpi = VisualTreeHelper.GetDpi(this);
-            dip = dpi.PixelsPerDip > 0 ? dpi.PixelsPerDip : 1.0;
-        }
-        var widest = 0.0;
-        foreach (var sample in new[] { "888.8 MB/s", "88.88 KB/s", "99.99 MiB/s", "999 B/s", "888.8 KiB/s" })
-        {
-            var text = new FormattedText(sample, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-                typeface, _upText.FontSize, Brushes.Black, dip);
-            widest = Math.Max(widest, text.WidthIncludingTrailingWhitespace);
-        }
-        return Math.Ceiling(widest) + TaskbarMonitor.WidthChrome;
-    }
-
-    public void Update()
-    {
-        var settings = Settings.Current;
-        var selected = NetworkMonitor.Selected();
-        var (down, up) = selected is null ? default : NetworkMonitor.LiveRate(selected.Id);
-        _upText.Text = NetworkFormat.Rate(up, settings.TaskbarRateUnit, settings.TaskbarByteBase);
-        _downText.Text = NetworkFormat.Rate(down, settings.TaskbarRateUnit, settings.TaskbarByteBase);
-
-        if (selected is null)
-        {
-            _tip = "No network adapter";
-        }
-        else
-        {
-            var today = NetworkMonitor.UsageFor(selected.Id, DateTime.Today, DateTime.Today);
-            _tip = $"{selected.Name}\nDownload today  {NetworkFormat.Bytes(today.Down, settings.TaskbarByteBase)}\nUpload today  {NetworkFormat.Bytes(today.Up, settings.TaskbarByteBase)}";
-        }
-        ToolTipService.SetToolTip(_pill, _tip);
-    }
-
-    private void ApplyTheme()
-    {
-        _pill.Background = _hover ? Theme.AccentSoft : Theme.Surface;
-        _pill.BorderBrush = _hover ? Theme.Accent : Theme.Line;
-        _dot.Fill = Theme.Accent;
-        _upArrow.Fill = Theme.Accent;
-        _downArrow.Fill = Theme.Accent2;
-        _upText.Foreground = Theme.Ink;
-        _downText.Foreground = Theme.Muted;
-        _pill.CornerRadius = Theme.SmallRadius;
-    }
-
-    private static TextBlock Small()
-    {
-        var size = Math.Clamp(Settings.Current.TaskbarReadoutFontSize, 8, 13);
-        var text = UI.Text("0 B/s", size, FontWeights.SemiBold, Theme.Ink);
-        text.TextTrimming = TextTrimming.CharacterEllipsis;
-        text.VerticalAlignment = VerticalAlignment.Center;
-        text.Margin = new Thickness(0, 0, 0, 0);
-        return text;
-    }
-
-    private static Path Arrow(bool up) => new()
-    {
-        Data = System.Windows.Media.Geometry.Parse(up ? "M 0 6 L 4 0 L 8 6 Z" : "M 0 0 L 8 0 L 4 6 Z"),
-        Width = 8,
-        Height = 6,
-        Stretch = Stretch.Fill,
-        VerticalAlignment = VerticalAlignment.Center,
-        Margin = new Thickness(0, 0, 3, 0),
-    };
-
-    private static void AddRow(Grid rows, int index, Path arrow, TextBlock text)
-    {
-        var row = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        row.Children.Add(arrow);
-        row.Children.Add(text);
-        Grid.SetRow(row, index);
-        rows.Children.Add(row);
-    }
-
-    private void OnLeftDown(object sender, MouseButtonEventArgs e)
-    {
-        _pressed = e.GetPosition(this);
-        _dragged = false;
-        CaptureMouse();
-        e.Handled = true;
-    }
-
-    private void OnMouseMove(object sender, MouseEventArgs e)
-    {
-        if (_pressed is not { } start || e.LeftButton != MouseButtonState.Pressed) return;
-        var point = e.GetPosition(this);
-        if (start.Y - point.Y < DragUp) return;
-
-        // Remember the gesture but keep the capture: the wheel opens on release, otherwise the
-        // button-up that ends this drag would land on the freshly shown wheel and close it.
-        _dragged = true;
-        _pressed = null;
-        e.Handled = true;
-    }
-
-    private void OnLeftUp(object sender, MouseButtonEventArgs e)
-    {
-        var dragged = _dragged;
-        _dragged = false;
-        _pressed = null;
-        ReleaseMouseCapture();
-        if (dragged)
-        {
-            if (Native.GetCursorPos(out var cursor))
-                QuickWheel.ShowAt(new Point(cursor.X, cursor.Y));
-        }
-        else
-        {
-            NetworkWindow.Present();
-        }
-        e.Handled = true;
-    }
-
-    private void HandleDragEnter(DragEventArgs e)
-    {
-        if (e.Data.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0) return;
-        SetHover(true);
-        e.Effects = DragDropEffects.Copy;
-        e.Handled = true;
-    }
-
-    private void HandleDrop(DragEventArgs e)
-    {
-        SetHover(false);
-        if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
-        {
-            ShowWheel(files);
-            e.Effects = DragDropEffects.Copy;
-        }
-        e.Handled = true;
-    }
-
-    private void SetHover(bool hover)
-    {
-        if (_hover == hover) return;
-        _hover = hover;
-        ApplyTheme();
-    }
-
-    private static void ShowWheel(IReadOnlyList<string> files)
-    {
-        if (AdawatApp.SharedWheel is not { } wheel) return;
-        if (!Native.GetCursorPos(out var cursor)) return;
-        wheel.ShowFiles(Settings.Current.LastWheelMode, files, new Point(cursor.X, cursor.Y));
-    }
-
-    private static void OpenMenu()
-    {
-        // The readout replaces the notification icon while it is visible, so it carries the same
-        // complete menu instead of a reduced copy that would leave commands unreachable.
-        var menu = Tray.AppMenu(monitorActive: true);
-        menu.Placement = PlacementMode.MousePoint;
-        menu.IsOpen = true;
     }
 }
