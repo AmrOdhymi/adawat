@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
@@ -5,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Adawat.Core;
+using Adawat.Core.Backup;
 using Adawat.Core.SpellCheck;
 using Adawat.Core.Translation;
 using Microsoft.Win32;
@@ -50,6 +52,7 @@ public static class SettingsWindow
             ("Compression", "\uE7C3"),
             ("General", "\uE713"),
             ("Translation", "\uE8C1"),
+            ("Backup", "\uE74E"),
         };
 
         var root = new Grid();
@@ -86,7 +89,8 @@ public static class SettingsWindow
                 6 => Results(),
                 7 => Compression(),
                 8 => General(),
-                _ => Translation(),
+                9 => Translation(),
+                _ => Backup(),
             };
             host.ScrollToTop();
         }
@@ -919,6 +923,364 @@ public static class SettingsWindow
             return stack;
         }
 
+        StackPanel Backup()
+        {
+            var stack = new StackPanel();
+            var service = BackupRuntime.Service;
+            var saving = false;
+
+            Button? createBtn = null;
+            Button? restoreBtn = null;
+            ComboBox? daysPicker = null;
+            ComboBox? keepPicker = null;
+            CheckBox? autoCheck = null;
+            ProgressBar? bar = null;
+            TextBlock? status = null;
+            TextBlock? autoStatus = null;
+            TextBlock? appInfo = null;
+            TextBlock? spellInfo = null;
+            TextBlock? modelsInfo = null;
+            CheckBox? includeModels = null;
+
+            static string Bytes(long bytes) => NetworkFormat.Bytes(bytes, ByteBase.Binary);
+
+            void RefreshSummary()
+            {
+                var include = Settings.Current.BackupIncludeModels;
+                var all = service.Describe(true);
+                BackupCategoryInfo Find(string id) => all.FirstOrDefault(c => c.Id == id) ?? new BackupCategoryInfo(id, "", 0, 0);
+                var appData = Find(BackupCategories.AppData);
+                var spell = Find(BackupCategories.SpellCheck);
+                var models = Find(BackupCategories.TranslationModels);
+                if (appInfo != null) appInfo.Text = $"{appData.Title}: {Bytes(appData.SizeBytes)} · {appData.FileCount} files";
+                if (spellInfo != null) spellInfo.Text = $"{spell.Title}: {Bytes(spell.SizeBytes)} · {spell.FileCount} files";
+                if (modelsInfo != null) modelsInfo.Text = $"{models.Title}: {Bytes(models.SizeBytes)} · {models.FileCount} files — {(include ? "included" : "not included")}";
+            }
+
+            void SetAutoPickersEnabled()
+            {
+                var on = !saving && Settings.Current.BackupAutoEnabled;
+                if (daysPicker != null) daysPicker.IsEnabled = on;
+                if (keepPicker != null) keepPicker.IsEnabled = on;
+            }
+
+            void SetBusy(bool value)
+            {
+                saving = value;
+                if (createBtn != null) createBtn.IsEnabled = !value;
+                if (restoreBtn != null) restoreBtn.IsEnabled = !value;
+                if (autoCheck != null) autoCheck.IsEnabled = !value;
+                if (includeModels != null) includeModels.IsEnabled = !value;
+                if (keepPicker != null) keepPicker.IsEnabled = !value && Settings.Current.BackupAutoEnabled;
+                SetAutoPickersEnabled();
+            }
+
+            void RefreshAutoStatus()
+            {
+                if (autoStatus == null) return;
+                var s = Settings.Current;
+                if (!s.BackupAutoEnabled)
+                {
+                    autoStatus.Text = "Automatic backups are off.";
+                    return;
+                }
+                var when = "No automatic backup has run yet.";
+                if (DateTimeOffset.TryParse(s.BackupLastAutoUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var last))
+                    when = $"Last automatic backup: {last.ToLocalTime():yyyy-MM-dd HH:mm}.";
+                var every = s.BackupAutoDays switch { 1 => "daily", 7 => "weekly", _ => "monthly" };
+                autoStatus.Text = $"{when} It runs {every} while Adawat is open and keeps the newest {s.BackupAutoKeep} automatic backups.";
+            }
+
+            void OpenBackupsFolder()
+            {
+                try
+                {
+                    var folder = BackupRuntime.BackupsFolder;
+                    Directory.CreateDirectory(folder);
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
+                }
+                catch (Exception ex) { Log.Write($"open backups folder failed: {ex.Message}"); }
+            }
+
+            string StageText(BackupProgress p) => p.Stage switch
+            {
+                "inspecting" => "Reading the backup…",
+                "safety" => $"Saving a safety copy of the current data first… {p.Fraction:P0}",
+                "compressing" => $"Compressing… {p.Fraction:P0} · {Bytes(p.BytesDone)} of {Bytes(p.BytesTotal)}",
+                "verifying" => $"Verifying backup files… {p.Fraction:P0}",
+                "applying" => "Applying the restored data…",
+                "done" => "Done.",
+                _ => p.Stage,
+            };
+
+            void ApplyProgress(BackupProgress p)
+            {
+                if (bar == null || status == null) return;
+                status.Foreground = Theme.Ink;
+                status.Text = StageText(p);
+                bar.Visibility = Visibility.Visible;
+                if (p.Stage is "applying" or "inspecting")
+                {
+                    bar.IsIndeterminate = true;
+                }
+                else
+                {
+                    bar.IsIndeterminate = false;
+                    bar.Value = Math.Clamp(p.Fraction * 100, 0, 100);
+                }
+            }
+
+            IProgress<BackupProgress> MakeProgress()
+            {
+                var lastFraction = -1.0;
+                var lastStage = "";
+                return new Progress<BackupProgress>(p =>
+                {
+                    if (p.Stage is "compressing" or "verifying" or "safety")
+                    {
+                        if (p.Stage == lastStage && p.Fraction < 1 && p.Fraction - lastFraction < 0.01) return;
+                        lastStage = p.Stage;
+                        lastFraction = p.Fraction;
+                    }
+                    ApplyProgress(p);
+                });
+            }
+
+            async Task CreateBackupAsync(string path)
+            {
+                if (saving) return;
+                SetBusy(true);
+                if (bar != null) { bar.Visibility = Visibility.Visible; bar.IsIndeterminate = true; }
+                if (status != null) { status.Foreground = Theme.Ink; status.Text = "Preparing backup…"; }
+                var progress = MakeProgress();
+                var includeModelsNow = Settings.Current.BackupIncludeModels;
+                try
+                {
+                    var result = await Task.Run(() => service.CreateAsync(path, includeModelsNow, progress, CancellationToken.None));
+                    if (status != null)
+                    {
+                        status.Foreground = Theme.Accent;
+                        status.Text = $"Backup saved · {Bytes(result.ArchiveBytes)} ({result.FileCount} files, {Bytes(result.SourceBytes)} of data) · {result.ArchivePath}";
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (status != null) { status.Foreground = Theme.Danger; status.Text = "Backup failed: " + ex.Message; }
+                }
+                finally
+                {
+                    if (bar != null) bar.Visibility = Visibility.Collapsed;
+                    SetBusy(false);
+                    RefreshSummary();
+                }
+            }
+
+            async Task RestoreBackupAsync(string path)
+            {
+                if (saving) return;
+                SetBusy(true);
+                if (bar != null) { bar.Visibility = Visibility.Visible; bar.IsIndeterminate = true; }
+                if (status != null) { status.Foreground = Theme.Ink; status.Text = "Reading the backup…"; }
+                BackupInspection inspection;
+                try
+                {
+                    inspection = await Task.Run(() => service.Inspect(path));
+                }
+                catch (Exception ex)
+                {
+                    if (status != null) { status.Foreground = Theme.Danger; status.Text = "Cannot restore: " + ex.Message; }
+                    if (bar != null) bar.Visibility = Visibility.Collapsed;
+                    SetBusy(false);
+                    return;
+                }
+
+                var manifest = inspection.Manifest;
+                var created = manifest.CreatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+                var categories = string.Join("\n", manifest.Categories.Select(c => $"• {c.Title}: {c.FileCount} files, {Bytes(c.SizeBytes)}"));
+                var message = $"Restore the backup from {created}?\n\n{path}\n\nIt contains:\n{categories}\n\nYour current Adawat data in these categories will be replaced. A safety copy of your current data is saved first, then Adawat restarts to apply the restored files.";
+                if (!ConfirmDialog.Ask(window, "Restore Backup", message, "Restore"))
+                {
+                    if (status != null) { status.Foreground = Theme.Muted; status.Text = "Restore cancelled."; }
+                    if (bar != null) bar.Visibility = Visibility.Collapsed;
+                    SetBusy(false);
+                    return;
+                }
+
+                // No automatic backup may read or write data while a restore is being applied.
+                AutoBackup.Suspend();
+                if (status != null) status.Text = "Waiting for any running automatic backup to finish…";
+                await AutoBackup.WaitForIdleAsync();
+                if (AutoBackup.IsRunning)
+                {
+                    AutoBackup.Resume();
+                    if (status != null) { status.Foreground = Theme.Danger; status.Text = "An automatic backup is still running. Try restoring again in a moment."; }
+                    if (bar != null) bar.Visibility = Visibility.Collapsed;
+                    SetBusy(false);
+                    return;
+                }
+                BackupRuntime.IsRestoring = true;
+                try
+                {
+                    var folder = BackupRuntime.BackupsFolder;
+                    Directory.CreateDirectory(folder);
+                    var baseSafety = Path.Combine(folder, BackupRuntime.SafetyFileName(DateTimeOffset.Now));
+                    var stem = Path.Combine(folder, Path.GetFileNameWithoutExtension(baseSafety));
+                    var safety = baseSafety;
+                    var suffix = 1;
+                    while (File.Exists(safety)) safety = stem + $"-{suffix++}.zip";
+                    var progress = MakeProgress();
+                    var restored = await Task.Run(() => service.RestoreAsync(path, safety, progress, CancellationToken.None));
+                    if (status != null)
+                    {
+                        status.Foreground = Theme.Accent;
+                        status.Text = $"Restored {restored.FilesRestored} files. Safety copy: {restored.SafetyBackupPath}. Restarting Adawat to apply the backup…";
+                    }
+                    if (bar != null) bar.IsIndeterminate = true;
+                    var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
+                    timer.Tick += (_, _) => { timer.Stop(); AppRestart.Restart(); };
+                    timer.Start();
+                }
+                catch (Exception ex)
+                {
+                    BackupRuntime.IsRestoring = false;
+                    AutoBackup.Resume();
+                    if (status != null) { status.Foreground = Theme.Danger; status.Text = "Restore failed: " + ex.Message; }
+                    if (bar != null) bar.Visibility = Visibility.Collapsed;
+                    SetBusy(false);
+                }
+            }
+
+            Section(stack, "Manual backup");
+            stack.Children.Add(UI.Caption("A backup is one .zip archive with everything Adawat keeps for you: settings, notes, clipboard history (with images), music library, network history, launcher shortcuts, saved preview tabs, practice data, plus downloaded spell-check dictionaries and your user words. Logs, caches and partial downloads are left out.").Pad(0, 0));
+
+            appInfo = UI.Caption("");
+            spellInfo = UI.Caption("");
+            modelsInfo = UI.Caption("");
+            appInfo.Margin = new Thickness(0, 8, 0, 0);
+            spellInfo.Margin = new Thickness(0, 2, 0, 0);
+            modelsInfo.Margin = new Thickness(0, 2, 0, 0);
+            stack.Children.Add(appInfo);
+            stack.Children.Add(spellInfo);
+            stack.Children.Add(modelsInfo);
+
+            includeModels = UI.Check("Include downloaded translation models (large, but lets you restore fully offline)", settings.BackupIncludeModels, v =>
+            {
+                Settings.Current.BackupIncludeModels = v;
+                Settings.Current.Save();
+                RefreshSummary();
+            });
+            includeModels.Margin = new Thickness(0, 10, 0, 6);
+            stack.Children.Add(includeModels);
+
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+            var create = UI.Button("Create Backup…", () => { }, primary: true, icon: "\uE74E");
+            var openFolder = UI.Button("Open Backups Folder", OpenBackupsFolder, icon: "\uE838");
+            openFolder.Margin = new Thickness(8, 0, 0, 0);
+            createBtn = create;
+            actions.Children.Add(create);
+            actions.Children.Add(openFolder);
+            stack.Children.Add(actions);
+
+            bar = new ProgressBar { Height = 4, Minimum = 0, Maximum = 100, Foreground = Theme.Accent, Background = Theme.ButtonFill, Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
+            stack.Children.Add(bar);
+            status = UI.Caption("");
+            status.Margin = new Thickness(0, 8, 0, 0);
+            status.Text = $"Backups folder: {BackupRuntime.BackupsFolder}";
+            stack.Children.Add(status);
+
+            create.Click += async (_, _) =>
+            {
+                if (saving) return;
+                var folder = BackupRuntime.BackupsFolder;
+                try { Directory.CreateDirectory(folder); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                var dlg = new SaveFileDialog
+                {
+                    Title = "Create Adawat backup",
+                    Filter = "Adawat backup (*.zip)|*.zip",
+                    DefaultExt = ".zip",
+                    AddExtension = true,
+                    OverwritePrompt = true,
+                    FileName = $"Adawat-backup-{DateTime.Now:yyyyMMdd-HHmmss}.zip",
+                    InitialDirectory = folder,
+                };
+                if (dlg.ShowDialog(window) != true) return;
+                await CreateBackupAsync(dlg.FileName);
+            };
+
+            Section(stack, "Restore");
+            stack.Children.Add(UI.Caption("Restoring replaces the categories stored in the backup (the main app data is always replaced; translation models are only replaced when the backup includes them). Every file is checked against its SHA-256 in the manifest before anything is touched, a safety copy of the current data is saved to the backups folder, and Adawat restarts to load the restored data.").Pad(0, 0));
+            restoreBtn = UI.Button("Restore Backup…", () => { }, icon: "\uE7A7");
+            restoreBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            restoreBtn.Margin = new Thickness(0, 10, 0, 0);
+            stack.Children.Add(restoreBtn);
+            restoreBtn.Click += async (_, _) =>
+            {
+                if (saving) return;
+                var dlg = new OpenFileDialog
+                {
+                    Title = "Restore Adawat backup",
+                    Filter = "Adawat backup (*.zip)|*.zip|All files (*.*)|*.*",
+                    CheckFileExists = true,
+                };
+                if (dlg.ShowDialog(window) != true) return;
+                await RestoreBackupAsync(dlg.FileName);
+            };
+
+            Section(stack, "Automatic backups");
+            autoCheck = UI.Check("Back up automatically", settings.BackupAutoEnabled, v =>
+            {
+                Settings.Current.BackupAutoEnabled = v;
+                Settings.Current.Save();
+                RefreshAutoStatus();
+                SetAutoPickersEnabled();
+                if (v) _ = AutoBackup.RunIfDueAsync();
+            });
+            autoCheck.Margin = new Thickness(0, 0, 0, 4);
+            stack.Children.Add(autoCheck);
+            daysPicker = UI.Picker([(1, "Daily"), (7, "Weekly"), (30, "Monthly")], settings.BackupAutoDays, v =>
+            {
+                Settings.Current.BackupAutoDays = v;
+                Settings.Current.Save();
+                RefreshAutoStatus();
+                if (Settings.Current.BackupAutoEnabled) _ = AutoBackup.RunIfDueAsync();
+            });
+            keepPicker = UI.Picker([(3, "3 backups"), (5, "5 backups"), (10, "10 backups"), (20, "20 backups")], settings.BackupAutoKeep, v =>
+            {
+                Settings.Current.BackupAutoKeep = v;
+                Settings.Current.Save();
+                RefreshAutoStatus();
+            });
+            stack.Children.Add(UI.Row("Frequency", daysPicker));
+            stack.Children.Add(UI.Row("Keep", keepPicker));
+            autoStatus = UI.Caption("");
+            autoStatus.Margin = new Thickness(0, 6, 0, 0);
+            stack.Children.Add(autoStatus);
+            stack.Children.Add(UI.Caption($"Automatic backups are written to {BackupRuntime.BackupsFolder} as Adawat-auto-YYYYMMDD-HHMMSS.zip while Adawat is running. They use the same \"Include downloaded translation models\" setting as manual backups, and older automatic backups beyond the keep limit are deleted. Manual backups and safety copies are never touched.").Pad(0, 6));
+
+            void OnAutoChanged()
+            {
+                if (window.Dispatcher.HasShutdownStarted || window.Dispatcher.HasShutdownFinished) return;
+                _ = window.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    RefreshAutoStatus();
+                    RefreshSummary();
+                }));
+            }
+            AutoBackup.Changed += OnAutoChanged;
+            stack.Unloaded += (_, _) => AutoBackup.Changed -= OnAutoChanged;
+            stack.Loaded += (_, _) =>
+            {
+                RefreshSummary();
+                RefreshAutoStatus();
+                SetAutoPickersEnabled();
+            };
+
+            RefreshSummary();
+            RefreshAutoStatus();
+            SetAutoPickersEnabled();
+            return stack;
+        }
+
         void BuildFooter()
         {
             window.ClearLeading();
@@ -973,6 +1335,8 @@ public static class SettingsWindow
                 settings.CompressPreset = defaults.CompressPreset; settings.VideoQuality = defaults.VideoQuality;
                 settings.TranslationSource = defaults.TranslationSource; settings.TranslationTarget = defaults.TranslationTarget;
                 settings.SpellCheckLanguages = ["ar", "en"];
+                settings.BackupIncludeModels = defaults.BackupIncludeModels; settings.BackupAutoEnabled = defaults.BackupAutoEnabled;
+                settings.BackupAutoDays = defaults.BackupAutoDays; settings.BackupAutoKeep = defaults.BackupAutoKeep; settings.BackupLastAutoUtc = defaults.BackupLastAutoUtc;
                 Theme.Apply(settings.Theme, settings.ThemeMode);
                 UI.InstallThemeResources();
                 UI.RefreshOpenWindows();

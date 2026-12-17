@@ -19,10 +19,34 @@ public static class Program
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             return Snapshots.Run(app, args);
         }
-        using var single = new Mutex(true, SensorHelper.InstanceMutexName, out var first);
-        if (!first) return 0;
-        var main = new AdawatApp();
-        return main.Run();
+        var restart = args.Any(arg => string.Equals(arg, AppRestart.Argument, StringComparison.OrdinalIgnoreCase));
+        using var single = new Mutex(false, SensorHelper.InstanceMutexName);
+        // A restarted instance waits briefly for the previous process to release the single-instance mutex.
+        if (!AcquireSingleInstance(single, restart ? TimeSpan.FromSeconds(60) : TimeSpan.Zero)) return 0;
+        try
+        {
+            var main = new AdawatApp();
+            return main.Run();
+        }
+        finally
+        {
+            try { single.ReleaseMutex(); } catch (ApplicationException) { }
+        }
+    }
+
+    private static bool AcquireSingleInstance(Mutex mutex, TimeSpan wait)
+    {
+        var deadline = DateTime.UtcNow + wait;
+        while (true)
+        {
+            try
+            {
+                var remaining = deadline - DateTime.UtcNow;
+                if (mutex.WaitOne(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero)) return true;
+            }
+            catch (AbandonedMutexException) { return true; }
+            if (DateTime.UtcNow >= deadline) return false;
+        }
     }
 }
 
@@ -98,6 +122,7 @@ public sealed class AdawatApp : Application
         TaskbarMonitor.Refresh();
         SensorOverlay.Refresh();
         AlertMonitor.Start();
+        AutoBackup.Start();
         if (!Settings.Current.HasSeenWelcome) WelcomeWindow.Present();
     }
 
@@ -108,6 +133,7 @@ public sealed class AdawatApp : Application
         Step("quick wheel", Wheel.QuickWheel.Shutdown);
         Step("taskbar strip", TaskbarMonitor.Stop);
         Step("alert monitor", AlertMonitor.Stop);
+        Step("auto backup", AutoBackup.Stop);
         Step("alert notifier", AlertNotifier.Shutdown);
         Step("sensor overlay", SensorOverlay.Stop);
         Step("music", MusicPlayer.Shutdown);

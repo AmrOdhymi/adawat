@@ -194,8 +194,21 @@ public sealed class Settings
     public bool AlertLowFps { get; set; }
     public double AlertLowFpsLimit { get; set; } = 30;
 
+    /// <summary>Include the downloaded translation models in manual and automatic backups (makes them large).</summary>
+    public bool BackupIncludeModels { get; set; } = true;
+    /// <summary>Write a dated backup to Documents\Adawat Backups while Adawat runs.</summary>
+    public bool BackupAutoEnabled { get; set; }
+    /// <summary>Days between automatic backups: 1 (daily), 7 (weekly) or 30 (monthly).</summary>
+    public int BackupAutoDays { get; set; } = 7;
+    /// <summary>How many automatic backups to keep in the backups folder.</summary>
+    public int BackupAutoKeep { get; set; } = 5;
+    /// <summary>UTC timestamp (round-trip format) of the last successful automatic backup.</summary>
+    public string BackupLastAutoUtc { get; set; } = "";
+
     public void Save()
     {
+        // A restore replaces settings.json on disk; the old in-memory settings must not overwrite it before the restart.
+        if (Backup.BackupRuntime.IsRestoring) return;
         try
         {
             Directory.CreateDirectory(Folder);
@@ -272,6 +285,9 @@ public sealed class Settings
 
         if (ClipboardTextLimit is not (0 or 100 or 500 or 1000)) { ClipboardTextLimit = 0; changed = true; }
         if (ClipboardImageLimit is not (10 or 30 or 50)) { ClipboardImageLimit = 10; changed = true; }
+        if (BackupAutoDays is not (1 or 7 or 30)) { BackupAutoDays = 7; changed = true; }
+        if (BackupAutoKeep is < 1 or > 50) { BackupAutoKeep = 5; changed = true; }
+        BackupLastAutoUtc ??= "";
 
         if (TaskbarReadoutFontSize is < 8 or > 13 || double.IsNaN(TaskbarReadoutFontSize)) { TaskbarReadoutFontSize = 10.5; changed = true; }
         if (!Enum.IsDefined(TaskbarLayout)) { TaskbarLayout = TaskbarLayout.UnifiedDock; changed = true; }

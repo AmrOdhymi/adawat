@@ -71,6 +71,7 @@ public static class Snapshots
                 "settings-network" => SettingsWindow.Make(5),
                 "settings-tools" => SettingsWindow.Make(2),
                 "settings-translation" => SettingsWindow.Make(9),
+                "settings-backup" => SettingsWindow.Make(10),
                 "translation" => TranslationWindow.Make(),
                 "spellcheck" => SpellCheckWindow.Make(),
                 "spellcheck-dictionaries" => SpellCheckDictionariesWindow.Make(),
