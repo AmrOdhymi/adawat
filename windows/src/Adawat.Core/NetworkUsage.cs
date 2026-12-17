@@ -563,25 +563,27 @@ public static class NetworkMonitor
         public uint ConnectionType;
         public ulong TransmitLinkSpeed;
         public ulong ReceiveLinkSpeed;
+        // Field order and count must match MIB_IF_ROW2 in netioapi.h exactly. OutOctets sits
+        // after the In* counters and In*Octets fields; placing it directly after InOctets made
+        // the upload readout consume InUcastPkts (packets) and the taskbar show packets/s as bytes/s.
         public ulong InOctets;
-        public ulong OutOctets;
         public ulong InUcastPkts;
-        public ulong OutUcastPkts;
         public ulong InNUcastPkts;
-        public ulong OutNUcastPkts;
         public ulong InDiscards;
-        public ulong OutDiscards;
         public ulong InErrors;
-        public ulong OutErrors;
         public ulong InUnknownProtos;
         public ulong InUcastOctets;
-        public ulong OutUcastOctets;
         public ulong InMulticastOctets;
-        public ulong OutMulticastOctets;
         public ulong InBroadcastOctets;
+        public ulong OutOctets;
+        public ulong OutUcastPkts;
+        public ulong OutNUcastPkts;
+        public ulong OutDiscards;
+        public ulong OutErrors;
+        public ulong OutUcastOctets;
+        public ulong OutMulticastOctets;
         public ulong OutBroadcastOctets;
-        public ulong InOctetsDiscarded;
-        public ulong OutOctetsDiscarded;
+        public ulong OutQLen;
     }
 
     [DllImport("iphlpapi.dll")]

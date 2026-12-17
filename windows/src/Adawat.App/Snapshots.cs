@@ -76,6 +76,7 @@ public static class Snapshots
                 "spellcheck" => SpellCheckWindow.Make(),
                 "spellcheck-dictionaries" => SpellCheckDictionariesWindow.Make(),
                 "network" => NetworkWindow.Make(),
+                "network-programs" => NetworkProgramsWindow.Make(),
                 "music" => MusicWindow.Make(),
                 _ => ToolWindows.Make(name, files),
             };

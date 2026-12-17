@@ -12,6 +12,8 @@ public static class Program
     {
         // The elevated sensor helper has no UI, no single-instance mutex and no WPF application.
         if (args.Length > 0 && args[0] == "--sensor-helper") return SensorHelperRuntime.Run(args);
+        // Firewall changes run in a short-lived elevated copy and answer through temp files.
+        if (args.Length > 0 && args[0] == Adawat.Core.Firewall.FirewallManager.HelperArgument) return RunFirewallHelper(args);
 
         // Test and documentation modes render a window to a picture and exit; they never touch the running app.
         if (args.Length > 0 && args[0].StartsWith("--snapshot"))
@@ -31,6 +33,34 @@ public static class Program
         finally
         {
             try { single.ReleaseMutex(); } catch (ApplicationException) { }
+        }
+    }
+
+    private static int RunFirewallHelper(string[] args)
+    {
+        if (args.Length < 3)
+        {
+            Console.Error.WriteLine("usage: Adawat --firewall-helper <request.json> <response.json>");
+            return 2;
+        }
+        try
+        {
+            var response = Adawat.Core.Firewall.FirewallManager.ExecuteRequestFile(args[1]);
+            Adawat.Core.Firewall.FirewallManager.WriteResponseFile(args[2], response);
+            return response.Success ? 0 : 1;
+        }
+        catch (Exception e)
+        {
+            try
+            {
+                Adawat.Core.Firewall.FirewallManager.WriteResponseFile(args[2], new Adawat.Core.Firewall.FirewallResponse
+                {
+                    Success = false,
+                    Message = e.Message,
+                });
+            }
+            catch { }
+            return 1;
         }
     }
 
