@@ -34,7 +34,17 @@ public enum ByteBase { Decimal, Binary }
 /// <summary>Everything the user can change, saved as JSON in %APPDATA%\Adawat\settings.json.</summary>
 public sealed class Settings
 {
-    public static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Adawat");
+    /// <summary>Leave empty to use %APPDATA%\Adawat. Set ADAWAT_PROFILE_DIR to isolate snapshots and tests.</summary>
+    public static readonly string Folder = ResolveFolder();
+
+    private static string ResolveFolder()
+    {
+        var profile = Environment.GetEnvironmentVariable("ADAWAT_PROFILE_DIR");
+        return string.IsNullOrWhiteSpace(profile)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Adawat")
+            : Path.GetFullPath(profile);
+    }
+
     private static readonly string FilePath = Path.Combine(Folder, "settings.json");
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
@@ -48,7 +58,7 @@ public sealed class Settings
     public ModifierKey ActionsKey { get; set; } = ModifierKey.Alt;
     public string FloatHotkey { get; set; } = "Ctrl+Shift+F";
     public string QuickWheelHotkey { get; set; } = "Ctrl+Space";
-    public List<string> EnabledQuickTools { get; set; } = ["screenshot", "bluetooth", "make_qr", "read_qr", "keyboard_swap", "launcher", "notepad", "clipboard", "documents", "screen_text", "translate", "screen_translate"];
+    public List<string> EnabledQuickTools { get; set; } = ["screenshot", "bluetooth", "make_qr", "read_qr", "keyboard_swap", "launcher", "notepad", "clipboard", "documents", "screen_text", "translate", "screen_translate", "spellcheck"];
 
     /// <summary>Bumped when a new quick-wheel tool must appear for existing settings files. Zero means
     /// the file predates the field, so the migration adds the tools introduced since.</summary>
@@ -58,6 +68,19 @@ public sealed class Settings
     /// <summary>The language pair the translation window and screen translation start with.</summary>
     public string TranslationSource { get; set; } = "en";
     public string TranslationTarget { get; set; } = "ar";
+
+    /// <summary>Dictionary ids the spell checker checks text against. Unknown or missing ids are ignored.</summary>
+    public List<string> SpellCheckLanguages { get; set; } = ["ar", "en"];
+
+    public bool IsSpellCheckLanguageEnabled(string id) => SpellCheckLanguages != null && SpellCheckLanguages.Contains(id, StringComparer.OrdinalIgnoreCase);
+
+    public void SetSpellCheckLanguage(string id, bool enabled)
+    {
+        SpellCheckLanguages ??= [];
+        var existing = SpellCheckLanguages.Any(language => string.Equals(language, id, StringComparison.OrdinalIgnoreCase));
+        if (enabled && !existing) SpellCheckLanguages.Add(id);
+        else if (!enabled) SpellCheckLanguages.RemoveAll(language => string.Equals(language, id, StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>Interface GUID whose traffic is shown. Empty means follow the active connection.</summary>
     public string NetworkAdapterId { get; set; } = "";
@@ -215,6 +238,32 @@ public sealed class Settings
             if (!EnabledQuickTools.Contains("screen_translate")) { EnabledQuickTools.Add("screen_translate"); changed = true; }
             QuickToolsVersion = 2;
             changed = true;
+        }
+
+        if (QuickToolsVersion < 3)
+        {
+            EnabledQuickTools ??= [];
+            if (!EnabledQuickTools.Contains("spellcheck")) { EnabledQuickTools.Add("spellcheck"); changed = true; }
+            QuickToolsVersion = 3;
+            changed = true;
+        }
+
+        if (SpellCheckLanguages == null)
+        {
+            SpellCheckLanguages = ["ar", "en"];
+            changed = true;
+        }
+        else
+        {
+            var cleaned = new List<string>();
+            var seenLanguages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var language in SpellCheckLanguages)
+            {
+                var trimmed = language?.Trim() ?? "";
+                if (trimmed.Length == 0 || !seenLanguages.Add(trimmed)) { changed = true; continue; }
+                cleaned.Add(trimmed);
+            }
+            if (cleaned.Count != SpellCheckLanguages.Count) { SpellCheckLanguages = cleaned; changed = true; }
         }
 
         var translationPair = Translation.TranslationCatalog.NormalizePair(TranslationSource, TranslationTarget);

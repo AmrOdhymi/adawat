@@ -32,4 +32,12 @@
     <None Include="..\..\lib\OnnxRuntime\LICENSE.txt" Link="Licenses\ONNX-Runtime-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\lib\OnnxRuntime\ThirdPartyNotices.txt" Link="Licenses\ONNX-Runtime-ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Vendored pure-managed Hunspell port; the spell checker loads Hunspell .aff/.dic dictionaries offline. -->
+    <ProjectReference Include="..\..\lib\WeCantSpell.Hunspell\WeCantSpell.Hunspell.csproj" />
+    <None Include="..\..\lib\WeCantSpell.Hunspell\license.txt" Link="Licenses\WeCantSpell.Hunspell-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Bundled Arabic and English dictionaries copied beside the app. -->
+    <None Include="..\..\lib\Dictionaries\ar\*" Link="Dictionaries\ar\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\lib\Dictionaries\en\*" Link="Dictionaries\en\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

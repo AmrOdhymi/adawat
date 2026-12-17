@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Adawat.Core;
+using Adawat.Core.SpellCheck;
 using Adawat.Core.Translation;
 using Microsoft.Win32;
 
@@ -196,6 +197,7 @@ public static class SettingsWindow
                 ("screen_text", "Extract Text (OCR)"),
                 ("translate", "Translate"),
                 ("screen_translate", "Screen Translation"),
+                ("spellcheck", "Spell Check"),
             ];
             var ocrOptions = new StackPanel
             {
@@ -221,6 +223,41 @@ public static class SettingsWindow
             }
             ocrOptions.Children.Add(UI.Row("OCR Language", UI.Picker(ocrLangs, settings.OcrLanguage ?? "auto", v => { settings.OcrLanguage = v; Save(); })));
             stack.Children.Add(ocrOptions);
+
+            Section(stack, "Spell check");
+            stack.Children.Add(UI.Caption("Words are checked against the enabled languages that match the word's script. Arabic and English are bundled; add more languages with the dictionary manager.").Pad(0, 2));
+            var spellLanguages = new StackPanel();
+            void FillSpellLanguages()
+            {
+                spellLanguages.Children.Clear();
+                var installed = SpellCheckRuntime.Store.Installed();
+                if (installed.Count == 0)
+                {
+                    spellLanguages.Children.Add(UI.Caption("No dictionaries are installed.").Pad(0, 2));
+                    return;
+                }
+                foreach (var dictionary in installed)
+                {
+                    var id = dictionary.Id;
+                    spellLanguages.Children.Add(UI.Check(dictionary.DisplayName, settings.IsSpellCheckLanguageEnabled(id), v =>
+                    {
+                        settings.SetSpellCheckLanguage(id, v);
+                        Save();
+                    }).Pad(0, 3));
+                }
+            }
+            FillSpellLanguages();
+            stack.Children.Add(spellLanguages);
+            var spellManager = UI.Button("Manage Dictionaries…", () => SpellCheckDictionariesWindow.Present(), icon: "\uE8F1");
+            spellManager.HorizontalAlignment = HorizontalAlignment.Left;
+            stack.Children.Add(spellManager.Pad(0, 6));
+            void OnSpellDictionariesChanged()
+            {
+                if (window.Dispatcher.HasShutdownStarted || window.Dispatcher.HasShutdownFinished) return;
+                _ = window.Dispatcher.BeginInvoke(new Action(FillSpellLanguages));
+            }
+            SpellCheckRuntime.Changed += OnSpellDictionariesChanged;
+            stack.Unloaded += (_, _) => SpellCheckRuntime.Changed -= OnSpellDictionariesChanged;
             return stack;
         }
 
@@ -935,6 +972,7 @@ public static class SettingsWindow
                 settings.AlertLowFpsLimit = defaults.AlertLowFpsLimit;
                 settings.CompressPreset = defaults.CompressPreset; settings.VideoQuality = defaults.VideoQuality;
                 settings.TranslationSource = defaults.TranslationSource; settings.TranslationTarget = defaults.TranslationTarget;
+                settings.SpellCheckLanguages = ["ar", "en"];
                 Theme.Apply(settings.Theme, settings.ThemeMode);
                 UI.InstallThemeResources();
                 UI.RefreshOpenWindows();

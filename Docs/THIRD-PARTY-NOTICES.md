@@ -44,6 +44,34 @@ into the app output; the license and third-party notice files ship as `Licenses\
 lists the other components included in its builds. Copyright belongs to Microsoft Corporation and the ONNX Runtime
 contributors.
 
+## WeCantSpell.Hunspell 1.1.0 (vendored in `windows\lib\WeCantSpell.Hunspell`) — MPL 1.1 / GPL 2.0 / LGPL 2.1
+
+Adawat's offline spell checker uses a vendored source copy of the pure C# Hunspell port
+[WeCantSpell.Hunspell](https://github.com/aarondandy/WeCantSpell.Hunspell) 1.1.0 (`WeCantSpell.Hunspell.csproj`,
+70 C# files and `license.txt`), compiled into the app as `WeCantSpell.Hunspell.dll`. It is a derived work of
+Hunspell and is distributed under the Mozilla Public License 1.1, GNU General Public License 2.0 or GNU Lesser
+General Public License 2.1 triple license; the license text ships next to the source and in the app output as
+`Licenses\WeCantSpell.Hunspell-LICENSE.txt`. Copyright belongs to the Hunspell/MySpell authors and the
+WeCantSpell.Hunspell contributors.
+
+**Bundled dictionaries** (`windows\lib\Dictionaries`, copied to `Dictionaries\` in the app output; each carries its
+own `license.txt`):
+
+| Folder | Dictionary | Source | License |
+| --- | --- | --- | --- |
+| `ar` | Arabic (`ar_AE`) | [wooorm/dictionaries](https://github.com/wooorm/dictionaries) / Adobe Hunspell dictionaries | GPL 2.0 / LGPL 2.1 / MPL 1.1 |
+| `en` | English (United States, `en_US`) | wooorm/dictionaries / OpenOffice.org Hunspell dictionaries (wordlist derived from Kevin Atkinson's Aspell list) | LGPL (wordlist) + BSD (affix file from Geoff Kuenning's Ispell) |
+
+**Downloadable dictionaries.** The in-app dictionary manager can download 23 additional Hunspell packs
+(`en-GB, fr, de, es, it, pt, pt-PT, ru, tr, nl, pl, sv, da, nb, cs, hu, ro, uk, el, he, vi, ko, fa`) on demand from
+[wooorm/dictionaries](https://github.com/wooorm/dictionaries) at commit
+`8cfea406b505e4d7df52d5a19bce525df98c54ab`. No extra dictionary files are bundled: each pack is fetched as
+`index.aff`, `index.dic` and `license.txt` from
+`https://raw.githubusercontent.com/wooorm/dictionaries/<commit>/dictionaries/<folder>/`, verified against the
+pinned byte size and SHA-256 of each raw file before installation, stored under
+`%LOCALAPPDATA%\Adawat\SpellCheck\Dictionaries\<id>`, and shown with its license in the manager. The per-pack
+license text is stored next to the installed files; users can also import their own Hunspell `.aff/.dic` pair.
+
 ## OPUS-MT / MarianMT translation models — Apache 2.0 or CC-BY-4.0
 
 Adawat's offline translation feature uses language models originally released by

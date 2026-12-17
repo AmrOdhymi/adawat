@@ -61,6 +61,7 @@ public static class Snapshots
             else if (name == "alert-toast") element = AlertToast.Preview();
             else if (name == "quick-wheel") element = Wheel.QuickWheelWindow.Make();
             else if (name == "quick-wheel-hover") element = Wheel.QuickWheelWindow.Make(11);
+            else if (name == "quick-wheel-hover-spell") element = Wheel.QuickWheelWindow.Make(12);
             else window = name switch
             {
                 "welcome0" or "welcome1" or "welcome2" or "welcome3" => WelcomeWindow.Make(name[^1] - '0'),
@@ -68,8 +69,11 @@ public static class Snapshots
                 "settings-taskbar" => SettingsWindow.Make(3),
                 "settings-alerts" => SettingsWindow.Make(4),
                 "settings-network" => SettingsWindow.Make(5),
+                "settings-tools" => SettingsWindow.Make(2),
                 "settings-translation" => SettingsWindow.Make(9),
                 "translation" => TranslationWindow.Make(),
+                "spellcheck" => SpellCheckWindow.Make(),
+                "spellcheck-dictionaries" => SpellCheckDictionariesWindow.Make(),
                 "network" => NetworkWindow.Make(),
                 "music" => MusicWindow.Make(),
                 _ => ToolWindows.Make(name, files),
