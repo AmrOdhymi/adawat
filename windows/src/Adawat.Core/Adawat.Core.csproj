@@ -20,4 +20,16 @@
     <PackageReference Include="PDFtoImage" Version="5.4.0" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Vendored because NuGet is unreachable on the target machine. The offline translation engine
+         runs the int8 ONNX models through this runtime; the native library sits beside the app. -->
+    <Reference Include="Microsoft.ML.OnnxRuntime">
+      <HintPath>..\..\lib\OnnxRuntime\Microsoft.ML.OnnxRuntime.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <None Include="..\..\lib\OnnxRuntime\win-x64\onnxruntime.dll" Link="onnxruntime.dll" CopyToOutputDirectory="PreserveNewest" Condition="'$(RuntimeIdentifier)' != 'win-arm64'" />
+    <None Include="..\..\lib\OnnxRuntime\win-arm64\onnxruntime.dll" Link="onnxruntime.dll" CopyToOutputDirectory="PreserveNewest" Condition="'$(RuntimeIdentifier)' == 'win-arm64'" />
+    <None Include="..\..\lib\OnnxRuntime\LICENSE.txt" Link="Licenses\ONNX-Runtime-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\lib\OnnxRuntime\ThirdPartyNotices.txt" Link="Licenses\ONNX-Runtime-ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

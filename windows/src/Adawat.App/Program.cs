@@ -111,6 +111,7 @@ public sealed class AdawatApp : Application
         Step("alert notifier", AlertNotifier.Shutdown);
         Step("sensor overlay", SensorOverlay.Stop);
         Step("music", MusicPlayer.Shutdown);
+        Step("translation", Adawat.Core.Translation.TranslationRuntime.Shutdown);
         Step("wheel settings", () => _wheel?.FlushSettings());
         Step("wheel window", () =>
         {

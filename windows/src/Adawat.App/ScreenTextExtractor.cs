@@ -46,8 +46,9 @@ public static class ScreenTextExtractor
     /// If <paramref name="languageTag"/> is specified and not "auto", uses that language pack only.
     /// Otherwise uses a fast auto strategy: user-profile language first, then Arabic fallback only when needed.
     /// </summary>
-    public static async Task<List<TextRegion>> ExtractAsync(BitmapSource bitmap, string? languageTag = null)
+    public static async Task<List<TextRegion>> ExtractAsync(BitmapSource bitmap, string? languageTag = null, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var regions = new List<TextRegion>();
 
         var frozen = bitmap;
@@ -134,6 +135,7 @@ public static class ScreenTextExtractor
 
         softwareBitmap.Dispose();
         ras.Dispose();
+        cancellationToken.ThrowIfCancellationRequested();
 
         const double rowThreshold = 14;
         regions.Sort((a, b) =>
@@ -145,6 +147,42 @@ public static class ScreenTextExtractor
         });
 
         return regions;
+    }
+
+    /// <summary>
+    /// Groups OCR lines that look like wrapped lines of the same paragraph into single blocks.
+    /// Translating a whole paragraph keeps the model's context and reads much better than sending
+    /// each visual line on its own.
+    /// </summary>
+    public static List<string> GroupIntoParagraphs(IReadOnlyList<TextRegion> regions, bool sourceRtl)
+    {
+        var blocks = new List<List<TextRegion>>();
+        foreach (var region in regions)
+        {
+            if (string.IsNullOrWhiteSpace(region.Text)) continue;
+            if (blocks.Count > 0 && SameParagraph(blocks[^1][^1].Bounds, region.Bounds, sourceRtl))
+                blocks[^1].Add(region);
+            else
+                blocks.Add([region]);
+        }
+        return blocks
+            .Select(block => string.Join(" ", block.Select(region => region.Text.Trim())))
+            .Where(text => text.Length > 0)
+            .ToList();
+    }
+
+    private static bool SameParagraph(Rect previous, Rect next, bool sourceRtl)
+    {
+        var lineHeight = Math.Max(previous.Height, next.Height);
+        if (lineHeight <= 0) return false;
+        var verticalGap = next.Top - previous.Bottom;
+        if (verticalGap > lineHeight * 0.7 || verticalGap < -lineHeight * 0.8) return false;
+        var overlap = Math.Min(previous.Right, next.Right) - Math.Max(previous.Left, next.Left);
+        if (overlap < Math.Min(previous.Width, next.Width) * 0.25) return false;
+        var edgeDelta = sourceRtl
+            ? Math.Abs(previous.Right - next.Right)
+            : Math.Abs(previous.Left - next.Left);
+        return edgeDelta <= Math.Max(lineHeight * 2.5, 32);
     }
 
     /// <summary>Runs OCR on a cropped sub-region of a bitmap (for manual drag-to-select).</summary>

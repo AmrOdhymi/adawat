@@ -115,6 +115,10 @@ internal sealed class TaskbarMonitorView : Grid
     private double _sensorViewportWidth;
     private double _sensorContentWidth;
     private bool _sensorScrollable;
+    private bool _sensorPressing;
+    private bool _sensorPanMoved;
+    private double _sensorPressX;
+    private double _sensorPressY;
     private bool _sensorPanning;
     private double _sensorPanStartX;
     private double _sensorPanStartOffset;
@@ -241,6 +245,8 @@ internal sealed class TaskbarMonitorView : Grid
         _sensorContentWidth = 0;
         _sensorScrollable = false;
         _sensorPanning = false;
+        _sensorPressing = false;
+        _sensorPanMoved = false;
         _sensorThumbDragging = false;
         _configuredFocusSensor = null;
         _configuredFocusRotate = null;
@@ -627,7 +633,8 @@ internal sealed class TaskbarMonitorView : Grid
         pill.Cursor = Cursors.Hand;
         pill.MouseEnter += (_, _) => ShowFocusPanel();
         pill.MouseLeave += (_, _) => ScheduleFocusPanelClose();
-        pill.MouseLeftButtonUp += (_, e) => { CycleFocusAndPin(); e.Handled = true; };
+        pill.MouseLeftButtonUp += (_, e) => { SensorPopup.Show(); e.Handled = true; };
+        pill.MouseWheel += (_, e) => { CycleFocusAndPin(); e.Handled = true; };
         pill.MouseRightButtonUp += (_, e) => { ResumeFocusAuto(); e.Handled = true; };
         _focusPill = pill;
         _focusLabel = label;
@@ -1041,39 +1048,72 @@ internal sealed class TaskbarMonitorView : Grid
 
     private void OnSensorMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (!_sensorScrollable || _sensorHost is null) return;
-        _sensorPanning = true;
-        _sensorPanStartX = e.GetPosition(_sensorHost).X;
-        _sensorPanStartOffset = _sensorOffset;
+        if (e.ChangedButton != MouseButton.Left || _sensorHost is null) return;
+        var pos = e.GetPosition(_sensorHost);
+        _sensorPressing = true;
+        _sensorPanMoved = false;
+        _sensorPressX = pos.X;
+        _sensorPressY = pos.Y;
+        _sensorPanning = _sensorScrollable;
+        if (_sensorScrollable)
+        {
+            _sensorPanStartX = pos.X;
+            _sensorPanStartOffset = _sensorOffset;
+        }
         _sensorHost.CaptureMouse();
         e.Handled = true;
     }
 
     private void OnSensorMouseMove(object sender, MouseEventArgs e)
     {
-        if (!_sensorPanning || _sensorHost is null) return;
+        if (!_sensorPressing || _sensorHost is null) return;
         if (e.LeftButton != MouseButtonState.Pressed)
         {
             EndSensorPan();
             return;
         }
-        var dx = e.GetPosition(_sensorHost).X - _sensorPanStartX;
-        var maxOffset = Math.Max(0, _sensorContentWidth - _sensorViewportWidth);
-        _sensorOffset = Math.Clamp(_sensorPanStartOffset - dx, 0, maxOffset);
-        ApplySensorOffset();
+        var pos = e.GetPosition(_sensorHost);
+        if (Math.Abs(pos.X - _sensorPressX) >= SystemParameters.MinimumHorizontalDragDistance ||
+            Math.Abs(pos.Y - _sensorPressY) >= SystemParameters.MinimumVerticalDragDistance)
+        {
+            _sensorPanMoved = true;
+        }
+        if (_sensorPanning && _sensorScrollable)
+        {
+            var dx = pos.X - _sensorPanStartX;
+            var maxOffset = Math.Max(0, _sensorContentWidth - _sensorViewportWidth);
+            _sensorOffset = Math.Clamp(_sensorPanStartOffset - dx, 0, maxOffset);
+            ApplySensorOffset();
+        }
         e.Handled = true;
     }
 
     private void OnSensorMouseUp(object sender, MouseButtonEventArgs e)
     {
-        if (!_sensorPanning) return;
+        if (!_sensorPressing) return;
+        var moved = _sensorPanMoved;
+        if (_sensorHost is not null)
+        {
+            var pos = e.GetPosition(_sensorHost);
+            if (Math.Abs(pos.X - _sensorPressX) >= SystemParameters.MinimumHorizontalDragDistance ||
+                Math.Abs(pos.Y - _sensorPressY) >= SystemParameters.MinimumVerticalDragDistance)
+            {
+                moved = true;
+            }
+        }
         EndSensorPan();
         e.Handled = true;
+        if (!moved)
+        {
+            SensorPopup.Show();
+        }
     }
 
     private void EndSensorPan()
     {
         _sensorPanning = false;
+        _sensorPressing = false;
+        _sensorPanMoved = false;
         if (_sensorHost?.IsMouseCaptured == true) _sensorHost.ReleaseMouseCapture();
     }
 
@@ -1359,8 +1399,8 @@ internal sealed class TaskbarMonitorView : Grid
             var primary = PrimaryFocusIndex();
             var primaryLabel = primary >= 0 ? SensorLabel(primary) : SensorLabel(_focusIndex);
             _focusPill.ToolTip = Settings.Current.TaskbarFocusRotate
-                ? $"Smart Focus · {SensorLabel(_focusIndex)}\nPrimary {primaryLabel}. Click to cycle and pin a sensor; right-click to resume auto from the primary."
-                : $"Smart Focus · {SensorLabel(_focusIndex)} (primary)\nAuto-rotate is off. Click or hover for all sensors.";
+                ? $"Smart Focus · {SensorLabel(_focusIndex)}\nPrimary {primaryLabel}. Click for all sensor values; scroll to cycle and pin a sensor; right-click to resume auto from the primary."
+                : $"Smart Focus · {SensorLabel(_focusIndex)} (primary)\nAuto-rotate is off. Click for all sensor values; hover for all sensors.";
         }
     }
 

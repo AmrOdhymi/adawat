@@ -810,6 +810,9 @@ public class ToolWindow : Window
 
     public UIElement Body { set => _body.Content = value; }
 
+    /// <summary>Overrides the body margin for a compact tool window.</summary>
+    public Thickness BodyPadding { set => _body.Margin = value; }
+
     /// <summary>The centred caption in the custom title bar, for windows that rename themselves.</summary>
     public string Header { set => _title.Text = value; }
 

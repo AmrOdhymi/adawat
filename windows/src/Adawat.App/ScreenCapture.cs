@@ -60,6 +60,44 @@ public static class ScreenCapture
         }
     }
 
+    /// <summary>Captures a rectangular region of the desktop, in physical screen pixels, into a BitmapSource.</summary>
+    public static BitmapSource? CaptureRegion(int x, int y, int width, int height)
+    {
+        if (width <= 0 || height <= 0) return null;
+        try
+        {
+            var hdcSrc = Native.GetDC(IntPtr.Zero);
+            if (hdcSrc == IntPtr.Zero) return null;
+            var hdcDest = Native.CreateCompatibleDC(hdcSrc);
+            var hBitmap = Native.CreateCompatibleBitmap(hdcSrc, width, height);
+            var hOld = Native.SelectObject(hdcDest, hBitmap);
+
+            var copied = Native.BitBlt(hdcDest, 0, 0, width, height, hdcSrc, x, y, Native.SRCCOPY | Native.CAPTUREBLT);
+            Native.SelectObject(hdcDest, hOld);
+
+            BitmapSource? source = null;
+            if (copied)
+            {
+                source = Imaging.CreateBitmapSourceFromHBitmap(
+                    hBitmap,
+                    IntPtr.Zero,
+                    Int32Rect.Empty,
+                    BitmapSizeOptions.FromEmptyOptions());
+                source.Freeze();
+            }
+
+            Native.DeleteObject(hBitmap);
+            Native.DeleteDC(hdcDest);
+            Native.ReleaseDC(IntPtr.Zero, hdcSrc);
+            return source;
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Failed to capture screen region: {ex.Message}");
+            return null;
+        }
+    }
+
     /// <summary>Saves the bitmap as PNG to Downloads folder, copies it to clipboard, and alerts the user.</summary>
     public static void SaveScreenshot(BitmapSource bitmap)
     {

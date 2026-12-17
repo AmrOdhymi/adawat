@@ -10,7 +10,7 @@ internal static partial class Native
     public const int WM_MOUSEWHEEL = 0x020A;
     public const int VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_LBUTTON = 0x01;
     public const int GWL_EXSTYLE = -20, GWL_HWNDPARENT = -8;
-    public const int SW_HIDE = 0;
+    public const int SW_HIDE = 0, SW_SHOWNOACTIVATE = 8;
     public const int WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x00000080, WS_EX_TOPMOST = 0x00000008, WS_EX_TRANSPARENT = 0x00000020, WS_EX_LAYOUTRTL = 0x00400000;
     public const int WS_CHILD = 0x40000000, WS_VISIBLE = 0x10000000, WS_CLIPSIBLINGS = 0x04000000;
     public const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010, SWP_SHOWWINDOW = 0x0040, SWP_NOSENDCHANGING = 0x0400;
@@ -123,6 +123,16 @@ internal static partial class Native
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+
+    public const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+
+    /// <summary>Keeps a window out of screen captures, including GDI BitBlt of the desktop.</summary>
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetWindowDisplayAffinity(IntPtr window, uint affinity);
+
+    [LibraryImport("dwmapi.dll")]
+    public static partial int DwmFlush();
 
     [LibraryImport("user32.dll")]
     public static partial uint GetDpiForWindow(IntPtr window);

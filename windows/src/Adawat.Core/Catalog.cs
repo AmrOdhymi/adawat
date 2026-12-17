@@ -17,7 +17,7 @@ public static class Catalog
             Collage = "", Merge = "", Organize = "", Split = "", Trim = "", Speed = "",
             Camera = "", Join = "", Mute = "", Volume = "", Waveform = "", Channels = "",
             Bleep = "", Silence = "", Share = "", Float = "", Copy = "", Move = "",
-            Path = "", Terminal = "", Extract = "", Folder = "";
+            Path = "", Terminal = "", Extract = "", Folder = "", TextScan = "\uEE6F";
     }
 
     public static IReadOnlyList<AdawatOperation> For(WheelMode mode, IReadOnlyList<string> files)

@@ -48,12 +48,16 @@ public sealed class Settings
     public ModifierKey ActionsKey { get; set; } = ModifierKey.Alt;
     public string FloatHotkey { get; set; } = "Ctrl+Shift+F";
     public string QuickWheelHotkey { get; set; } = "Ctrl+Space";
-    public List<string> EnabledQuickTools { get; set; } = ["screenshot", "bluetooth", "make_qr", "read_qr", "keyboard_swap", "launcher", "notepad", "clipboard", "documents", "screen_text"];
+    public List<string> EnabledQuickTools { get; set; } = ["screenshot", "bluetooth", "make_qr", "read_qr", "keyboard_swap", "launcher", "notepad", "clipboard", "documents", "screen_text", "translate", "screen_translate"];
 
     /// <summary>Bumped when a new quick-wheel tool must appear for existing settings files. Zero means
     /// the file predates the field, so the migration adds the tools introduced since.</summary>
     public int QuickToolsVersion { get; set; }
     public string OcrLanguage { get; set; } = "auto";
+
+    /// <summary>The language pair the translation window and screen translation start with.</summary>
+    public string TranslationSource { get; set; } = "en";
+    public string TranslationTarget { get; set; } = "ar";
 
     /// <summary>Interface GUID whose traffic is shown. Empty means follow the active connection.</summary>
     public string NetworkAdapterId { get; set; } = "";
@@ -203,6 +207,19 @@ public sealed class Settings
             QuickToolsVersion = 1;
             changed = true;
         }
+
+        if (QuickToolsVersion < 2)
+        {
+            EnabledQuickTools ??= [];
+            if (!EnabledQuickTools.Contains("translate")) { EnabledQuickTools.Add("translate"); changed = true; }
+            if (!EnabledQuickTools.Contains("screen_translate")) { EnabledQuickTools.Add("screen_translate"); changed = true; }
+            QuickToolsVersion = 2;
+            changed = true;
+        }
+
+        var translationPair = Translation.TranslationCatalog.NormalizePair(TranslationSource, TranslationTarget);
+        if (!string.Equals(TranslationSource, translationPair.Source, StringComparison.Ordinal)) { TranslationSource = translationPair.Source; changed = true; }
+        if (!string.Equals(TranslationTarget, translationPair.Target, StringComparison.Ordinal)) { TranslationTarget = translationPair.Target; changed = true; }
 
         if (ClipboardTextLimit is not (0 or 100 or 500 or 1000)) { ClipboardTextLimit = 0; changed = true; }
         if (ClipboardImageLimit is not (10 or 30 or 50)) { ClipboardImageLimit = 10; changed = true; }

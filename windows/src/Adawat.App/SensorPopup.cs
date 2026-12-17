@@ -2,19 +2,31 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Adawat.Core;
 
 namespace Adawat.App;
 
 /// <summary>
-/// The small live sensor list opened from the tray menu. It is a plain context menu, so a
-/// click anywhere outside — or Escape — dismisses it, just like the tray menu itself.
+/// The live sensor values list opened from the tray menu or by clicking the taskbar sensors.
+/// It is a plain context menu, so a click anywhere outside — or Escape — dismisses it, just like
+/// the tray menu itself.
 /// </summary>
 public static class SensorPopup
 {
     private static ContextMenu? _open;
     private static DispatcherTimer? _timer;
+
+    private static readonly (string Label, string Icon, Func<string> Read)[] Sensors =
+    [
+        ("CPU", "\uE950", CpuText),
+        ("Memory", "\uE964", MemoryText),
+        ("GPU", "\uE9D9", GpuText),
+        ("FPS", "\uEC4A", FpsText),
+        ("Storage", "\uE8B7", StorageText),
+        ("Network", "\uE968", NetworkText),
+    ];
 
     public static void Show()
     {
@@ -28,18 +40,18 @@ public static class SensorPopup
         CloseCurrent();
 
         var menu = UI.Menu();
-        menu.MinWidth = 280;
-        menu.MaxWidth = 380;
-
-        var refreshers = new List<Action>();
-        AddHeader(menu, "Sensors");
-        menu.Items.Add(UI.Separator());
-        AddRow(menu, refreshers, "CPU", CpuText);
-        AddRow(menu, refreshers, "Memory", MemoryText);
-        AddRow(menu, refreshers, "GPU", GpuText);
-        AddRow(menu, refreshers, "FPS", FpsText);
-        AddRow(menu, refreshers, "Storage", StorageText);
-        AddRow(menu, refreshers, "Network", NetworkText);
+        var rows = BuildRows(out var refreshers);
+        var item = new MenuItem
+        {
+            Header = rows,
+            IsHitTestVisible = false,
+            Focusable = false,
+            Padding = new Thickness(0),
+            Template = ContentOnlyTemplate(),
+        };
+        menu.Items.Add(item);
+        menu.MinWidth = 348;
+        menu.MaxWidth = 400;
 
         DispatcherTimer? timer = null;
         void Refresh()
@@ -78,46 +90,108 @@ public static class SensorPopup
         if (previous is not null) previous.IsOpen = false;
     }
 
-    private static void AddHeader(ContextMenu menu, string title)
+    private static ControlTemplate ContentOnlyTemplate()
     {
-        var label = new TextBlock
-        {
-            Text = L10n.T(title),
-            FontSize = 10.5,
-            FontWeight = FontWeights.SemiBold,
-        };
-        label.SetResourceReference(TextBlock.ForegroundProperty, "Theme.Muted");
-        menu.Items.Add(new MenuItem { Header = label, IsHitTestVisible = false, Focusable = false });
+        var template = new ControlTemplate(typeof(MenuItem));
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(ContentPresenter.ContentProperty, new TemplateBindingExtension(MenuItem.HeaderProperty));
+        presenter.SetValue(FrameworkElement.MarginProperty, new Thickness(0));
+        presenter.SetValue(UIElement.IsHitTestVisibleProperty, false);
+        template.VisualTree = presenter;
+        return template;
     }
 
-    private static void AddRow(ContextMenu menu, List<Action> refreshers, string label, Func<string> read)
+    private static StackPanel BuildRows(out List<Action> refreshers)
     {
-        var row = new DockPanel { MinWidth = 252, LastChildFill = true };
+        var rows = new StackPanel { Width = 336 };
+        var update = new List<Action>();
+        for (var i = 0; i < Sensors.Length; i++)
+        {
+            var sensor = Sensors[i];
+            var row = BuildRow(sensor.Label, sensor.Icon, sensor.Read, out var refresh, i == Sensors.Length - 1);
+            rows.Children.Add(row);
+            update.Add(refresh);
+        }
+        refreshers = update;
+        return rows;
+    }
+
+    private static Border BuildRow(string label, string icon, Func<string> read, out Action refresh, bool last)
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var badge = new Border
+        {
+            Width = 30,
+            Height = 30,
+            VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = Theme.SmallRadius,
+            Background = Theme.AccentSoft,
+            Child = new TextBlock
+            {
+                Text = icon,
+                FontFamily = Theme.Icons,
+                FontSize = 13,
+                Foreground = Theme.Accent,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+        grid.Children.Add(badge);
+
         var caption = new TextBlock
         {
             Text = L10n.T(label),
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 18, 0),
+            FontSize = 10.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Theme.Muted,
         };
-        caption.SetResourceReference(TextBlock.ForegroundProperty, "Theme.Muted");
-        var reading = new TextBlock
+        var value = new TextBlock
         {
             Text = "—",
             FontSize = 12.5,
             FontWeight = FontWeights.SemiBold,
-            HorizontalAlignment = HorizontalAlignment.Right,
+            Foreground = Theme.Ink,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 1, 0, 0),
+        };
+        var texts = new StackPanel
+        {
+            Margin = new Thickness(10, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        reading.SetResourceReference(TextBlock.ForegroundProperty, "Theme.Ink");
-        DockPanel.SetDock(caption, Dock.Left);
-        row.Children.Add(caption);
-        row.Children.Add(reading);
+        texts.Children.Add(caption);
+        texts.Children.Add(value);
+        Grid.SetColumn(texts, 1);
+        grid.Children.Add(texts);
 
-        // A disabled item dims to 45% in the shared menu style; making the row non-interactive
-        // instead keeps the reading fully legible while still ignoring clicks and hover.
-        menu.Items.Add(new MenuItem { Header = row, IsHitTestVisible = false, Focusable = false });
-        refreshers.Add(() => reading.Text = read());
+        refresh = () => value.Text = read();
+        return new Border
+        {
+            Background = Theme.Surface2,
+            CornerRadius = Theme.SmallRadius,
+            Padding = new Thickness(8, 7, 10, 7),
+            Margin = new Thickness(0, 0, 0, last ? 0 : 4),
+            Child = grid,
+        };
+    }
+
+    /// <summary>Renders the list for snapshot checks without opening a popup window.</summary>
+    internal static FrameworkElement Preview()
+    {
+        var rows = BuildRows(out var refreshers);
+        foreach (var refresh in refreshers) refresh();
+        return new Border
+        {
+            Background = Theme.Surface,
+            BorderBrush = Theme.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = Theme.MediumRadius,
+            Padding = new Thickness(4),
+            Child = rows,
+        };
     }
 
     private static string CpuText()

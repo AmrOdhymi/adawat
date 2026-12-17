@@ -53,8 +53,14 @@ public static class Snapshots
             else if (name == "taskbar-glyph-scrolled") element = TaskbarMonitor.Preview(Core.TaskbarLayout.GlyphPills, 0.55);
             else if (name == "taskbar-focus") element = TaskbarMonitor.Preview(Core.TaskbarLayout.SmartFocus);
             else if (name == "taskbar-focus-panel") element = TaskbarMonitor.PreviewFocusPanel();
+            else if (name == "sensor-popup") element = SensorPopup.Preview();
+            else if (name == "live-box") element = LiveTranslateBoxWindow.Preview();
+            else if (name == "region-translation") element = RegionTranslateWindow.Preview();
+            else if (name == "screen-translate-modes") element = ScreenTranslateOverlayWindow.PreviewChooser();
             else if (name == "sensor-overlay") element = SensorOverlay.Preview();
             else if (name == "alert-toast") element = AlertToast.Preview();
+            else if (name == "quick-wheel") element = Wheel.QuickWheelWindow.Make();
+            else if (name == "quick-wheel-hover") element = Wheel.QuickWheelWindow.Make(11);
             else window = name switch
             {
                 "welcome0" or "welcome1" or "welcome2" or "welcome3" => WelcomeWindow.Make(name[^1] - '0'),
@@ -62,6 +68,8 @@ public static class Snapshots
                 "settings-taskbar" => SettingsWindow.Make(3),
                 "settings-alerts" => SettingsWindow.Make(4),
                 "settings-network" => SettingsWindow.Make(5),
+                "settings-translation" => SettingsWindow.Make(9),
+                "translation" => TranslationWindow.Make(),
                 "network" => NetworkWindow.Make(),
                 "music" => MusicWindow.Make(),
                 _ => ToolWindows.Make(name, files),

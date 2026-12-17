@@ -22,6 +22,8 @@ public static class Tray
         var menu = UI.Menu();
         menu.Items.Add(Entry("Network Usage", NetworkWindow.Present, "\uE968"));
         menu.Items.Add(Entry("Music", MusicWindow.Present, "\uE8D6"));
+        menu.Items.Add(Entry("Translate", TranslationWindow.Present, "\uE8C1"));
+        menu.Items.Add(Entry("Translate Screen", ScreenTranslateOverlayWindow.Launch, "\uE774"));
         menu.Items.Add(Entry("Quick Wheel", () =>
         {
             if (Native.GetCursorPos(out var cursor))

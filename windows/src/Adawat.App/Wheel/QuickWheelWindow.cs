@@ -107,7 +107,7 @@ public sealed class QuickWheelWindow : Window
         {
             Child = _center, Background = Theme.Hub, CornerRadius = new CornerRadius(24),
             BorderBrush = Theme.Line, BorderThickness = new Thickness(1),
-            Padding = new Thickness(8, 6, 8, 6), MinHeight = 32, MinWidth = 70, IsHitTestVisible = false,
+            Padding = new Thickness(10, 7, 10, 7), MinHeight = 32, MinWidth = 70, IsHitTestVisible = false,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             Effect = new DropShadowEffect { BlurRadius = 6, ShadowDepth = 2, Direction = 270, Opacity = 0.1 },
         };
@@ -263,6 +263,19 @@ public sealed class QuickWheelWindow : Window
         Top = y / scale;
     }
 
+    /// <summary>The quick wheel's drawing for snapshots, detached from any window.</summary>
+    public FrameworkElement Preview(int? hovered)
+    {
+        _items = LoadActiveItems();
+        _hovered = hovered is { } index && index >= 0 && index < _items.Count ? index : null;
+        _scale.ScaleX = _scale.ScaleY = 1;
+        Draw();
+        Content = null;
+        return _root;
+    }
+
+    public static FrameworkElement Make(int? hovered = null) => new QuickWheelWindow().Preview(hovered);
+
     private void SetHovered(int? index) => SetHoverState(index, false);
 
     private void SetHoverState(int? index, bool isCenter)
@@ -291,7 +304,7 @@ public sealed class QuickWheelWindow : Window
             };
             var group = new Canvas();
             group.Children.Add(petal);
-            var label = RenderLabel(item, hovered, count);
+            var label = RenderIcon(item, hovered, count);
             var position = WheelGeometry.Position(index, count);
             label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             Canvas.SetLeft(label, position.X - label.DesiredSize.Width / 2);
@@ -334,35 +347,24 @@ public sealed class QuickWheelWindow : Window
         }
     }
 
-    private static FrameworkElement RenderLabel(QuickToolItem item, bool hovered, int count)
+    private static FrameworkElement RenderIcon(QuickToolItem item, bool hovered, int count)
     {
         var color = hovered ? Theme.OnAccent : Theme.Ink;
-        var width = WheelGeometry.LabelWidth(count);
-        var stack = new StackPanel { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Center };
-        stack.Children.Add(new TextBlock
+        // Icon-only petals: the tool name appears in the centre hub on hover, and a padded tile keeps the
+        // glyph clear of the petal's edges even when all twelve tools are enabled.
+        var fontSize = count > 9 ? 16.5 : count > 6 ? 18 : 20;
+        var tile = new Grid { Width = 36, Height = 36, IsHitTestVisible = false };
+        tile.Children.Add(new TextBlock
         {
             Text = item.Icon,
             FontFamily = Theme.Icons,
-            FontSize = 15.5,
-            Foreground = color,
-            HorizontalAlignment = HorizontalAlignment.Center
-        });
-        stack.Children.Add(new TextBlock
-        {
-            Text = item.Title,
-            FontFamily = Theme.LabelFont,
-            FontWeight = FontWeights.SemiBold,
-            FontSize = WheelGeometry.LabelFontSize(item.Title, count),
+            FontSize = fontSize,
             Foreground = color,
             HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
             TextAlignment = TextAlignment.Center,
-            Margin = new Thickness(0, 3, 0, 0),
-            MaxWidth = width,
-            TextWrapping = TextWrapping.Wrap,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            FlowDirection = Theme.Direction,
         });
-        return new Border { Padding = new Thickness(2, 1, 2, 1), IsHitTestVisible = false, Child = stack };
+        return new Border { Padding = new Thickness(8), IsHitTestVisible = false, Child = tile };
     }
 
     private static List<QuickToolItem> LoadActiveItems()
@@ -374,12 +376,14 @@ public sealed class QuickWheelWindow : Window
             new("bluetooth", L10n.T("Bluetooth"), "\uE702", () => BluetoothSender.OpenBluetoothTransfer()),
             new("make_qr", L10n.T("Make QR"), Catalog.Icons.Qr, () => ToolWindows.Open("qr", [])),
             new("read_qr", L10n.T("Scan QR"), Catalog.Icons.Crop, () => QrScanner.StartScan()),
-            new("keyboard_swap", L10n.T("Fix Layout"), Catalog.Icons.Text, () => KeyboardTypoFixer.FixClipboard()),
+            new("keyboard_swap", L10n.T("Fix Layout"), "\uE765", () => KeyboardTypoFixer.FixClipboard()),
             new("launcher", L10n.T("Launcher"), "\uE71D", () => QuickLauncherWindow.Present()),
             new("notepad", L10n.T("Notepad"), Catalog.Icons.Edit, () => NotepadWindow.Present()),
             new("clipboard", L10n.T("Clipboard"), "\uE77F", () => ClipboardWindow.Present()),
             new("documents", L10n.T("Documents"), Catalog.Icons.Document, () => DocumentViewer.PickOrPresent()),
-            new("screen_text", L10n.T("Extract Text"), Catalog.Icons.Text, () => TextOverlayWindow.Launch()),
+            new("screen_text", L10n.T("Extract Text"), Catalog.Icons.TextScan, () => TextOverlayWindow.Launch()),
+            new("translate", L10n.T("Translate"), "\uE8C1", () => TranslationWindow.Present()),
+            new("screen_translate", L10n.T("Translate Screen"), "\uE774", () => ScreenTranslateOverlayWindow.Launch()),
         };
 
         return all.Where(item => settings.IsQuickToolEnabled(item.Id)).ToList();

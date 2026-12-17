@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Adawat.Core;
+using Adawat.Core.Translation;
 using Microsoft.Win32;
 
 namespace Adawat.App;
@@ -47,6 +48,7 @@ public static class SettingsWindow
             ("Results", "\uE8A5"),
             ("Compression", "\uE7C3"),
             ("General", "\uE713"),
+            ("Translation", "\uE8C1"),
         };
 
         var root = new Grid();
@@ -82,7 +84,8 @@ public static class SettingsWindow
                 5 => Network(),
                 6 => Results(),
                 7 => Compression(),
-                _ => General(),
+                8 => General(),
+                _ => Translation(),
             };
             host.ScrollToTop();
         }
@@ -191,6 +194,8 @@ public static class SettingsWindow
                 ("clipboard", "Clipboard History"),
                 ("documents", "Document Viewer"),
                 ("screen_text", "Extract Text (OCR)"),
+                ("translate", "Translate"),
+                ("screen_translate", "Screen Translation"),
             ];
             var ocrOptions = new StackPanel
             {
@@ -660,6 +665,223 @@ public static class SettingsWindow
             return stack;
         }
 
+        StackPanel Translation()
+        {
+            var stack = new StackPanel();
+            var packs = TranslationRuntime.Packs;
+            Section(stack, "Offline translation");
+            stack.Children.Add(UI.Caption("Adawat ships the translation engine only; each language pack is downloaded when you ask for it. Packs are checked with a SHA-256 checksum, stored in your local app data, and used fully offline afterward. The base engine uses OPUS-MT models from Helsinki-NLP (CC-BY-4.0 / Apache-2.0) running on ONNX Runtime.").Pad(0, 0));
+
+            static List<(string Value, string Title)> LanguageOptions(IEnumerable<TranslationLanguage> languages) =>
+                languages.Select(l => (Value: l.Code, Title: $"{l.Name} ({l.Code})")).ToList();
+            var pair = TranslationCatalog.NormalizePair(settings.TranslationSource, settings.TranslationTarget);
+            settings.TranslationSource = pair.Source;
+            settings.TranslationTarget = pair.Target;
+            var sourceOptions = LanguageOptions(TranslationCatalog.SourceLanguages);
+            var targetOptions = LanguageOptions(TranslationCatalog.TargetLanguages(pair.Source));
+            ComboBox? targetDefault = null;
+            var sourceDefault = UI.Picker(sourceOptions, pair.Source, v =>
+            {
+                var next = TranslationCatalog.NormalizePair(v, settings.TranslationTarget);
+                settings.TranslationSource = next.Source;
+                settings.TranslationTarget = next.Target;
+                var fresh = LanguageOptions(TranslationCatalog.TargetLanguages(next.Source));
+                targetOptions.Clear();
+                targetOptions.AddRange(fresh);
+                if (targetDefault != null)
+                {
+                    targetDefault.Items.Clear();
+                    foreach (var option in fresh) targetDefault.Items.Add(L10n.T(option.Title));
+                    var index = fresh.FindIndex(option => option.Value == next.Target);
+                    targetDefault.SelectedIndex = index >= 0 ? index : 0;
+                }
+                Save();
+            });
+            targetDefault = UI.Picker(targetOptions, pair.Target, v =>
+            {
+                settings.TranslationTarget = v;
+                Save();
+            });
+            sourceDefault.MinWidth = 150;
+            targetDefault.MinWidth = 150;
+            var defaultsRow = new Grid { Margin = new Thickness(0, 6, 0, 2) };
+            defaultsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            defaultsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            defaultsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            defaultsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var fromLabel = UI.Text("Translate from", 12.5, color: Theme.Muted);
+            fromLabel.Margin = new Thickness(0, 0, 8, 0);
+            defaultsRow.Children.Add(fromLabel);
+            Grid.SetColumn(sourceDefault, 1);
+            defaultsRow.Children.Add(sourceDefault);
+            var toLabel = UI.Text("to", 12.5, color: Theme.Muted);
+            toLabel.Margin = new Thickness(12, 0, 8, 0);
+            Grid.SetColumn(toLabel, 2);
+            defaultsRow.Children.Add(toLabel);
+            Grid.SetColumn(targetDefault, 3);
+            defaultsRow.Children.Add(targetDefault);
+            stack.Children.Add(defaultsRow);
+            stack.Children.Add(UI.Caption("The translation window and the screen translation toolbar start with this pair. You can always change it there and swap with one click.").Pad(0, 4));
+
+            Section(stack, "Language packs");
+            var summary = UI.Caption("");
+            stack.Children.Add(summary);
+            var list = new StackPanel();
+            stack.Children.Add(list);
+
+            var refreshers = new Dictionary<string, Action>();
+
+            void RefreshSummary()
+            {
+                var installed = packs.Packs.Count(p => packs.IsInstalled(p.Id));
+                summary.Text = $"{installed} of {packs.Packs.Count} packs installed · {NetworkFormat.Bytes(packs.InstalledBytes(), ByteBase.Binary)} stored";
+            }
+
+            static void SetButtonText(Button button, string text)
+            {
+                if (button.Content is StackPanel panel && panel.Children.OfType<TextBlock>().LastOrDefault() is { } label)
+                    label.Text = L10n.T(text);
+            }
+
+            stack.Loaded += (_, _) =>
+            {
+                foreach (var refresh in refreshers.Values) refresh();
+                RefreshSummary();
+            };
+
+            foreach (var pack in packs.Packs)
+            {
+                var item = pack;
+                var row = new Border
+                {
+                    Background = Theme.Field,
+                    BorderBrush = Theme.Line,
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(12, 9, 10, 9),
+                    Margin = new Thickness(0, 5, 0, 5),
+                }.Radius("Theme.RadiusMedium");
+
+                var grid = new Grid();
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                var title = UI.Text(item.Title, 12.5, FontWeights.SemiBold, Theme.Ink);
+                var status = UI.Caption("");
+                status.Margin = new Thickness(0, 2, 0, 0);
+                var bar = new ProgressBar
+                {
+                    Height = 3, Minimum = 0, Maximum = 100, Foreground = Theme.Accent, Background = Theme.ButtonFill,
+                    Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed,
+                };
+                info.Children.Add(title);
+                info.Children.Add(status);
+                info.Children.Add(bar);
+                grid.Children.Add(info);
+
+                var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+                var downloadBtn = UI.Button("Download", () => { }, primary: true, icon: "\uE896");
+                var cancelBtn = UI.IconButton("\uE711", () => packs.Cancel(item.Id), "Cancel download");
+                cancelBtn.Margin = new Thickness(6, 0, 0, 0);
+                var deleteBtn = UI.IconButton("\uE74D", () =>
+                {
+                    if (!ConfirmDialog.Ask(window, "Delete Language Pack",
+                        $"Delete the {item.Title} pack? It will need to be downloaded again to translate this pair offline.")) return;
+                    try { packs.Delete(item.Id); }
+                    catch (Exception ex) { status.Text = ex.Message; status.Foreground = Theme.Danger; }
+                }, "Delete language pack");
+                deleteBtn.Margin = new Thickness(6, 0, 0, 0);
+                actions.Children.Add(downloadBtn);
+                actions.Children.Add(cancelBtn);
+                actions.Children.Add(deleteBtn);
+                Grid.SetColumn(actions, 1);
+                grid.Children.Add(actions);
+                row.Child = grid;
+                list.Children.Add(row);
+
+                void Refresh()
+                {
+                    var state = packs.Status(item.Id);
+                    var partial = item.Id == state.PackId ? packs.PartialBytes(item) : 0;
+                    var total = NetworkFormat.Bytes(item.Bytes, ByteBase.Binary);
+                    bar.Visibility = Visibility.Collapsed;
+                    cancelBtn.Visibility = Visibility.Collapsed;
+                    downloadBtn.Visibility = Visibility.Visible;
+                    deleteBtn.Visibility = Visibility.Collapsed;
+                    status.Foreground = Theme.Muted;
+
+                    switch (state.State)
+                    {
+                        case PackState.Downloading:
+                            status.Text = $"Downloading… {state.Progress:P0} · {NetworkFormat.Bytes(state.BytesDownloaded, ByteBase.Binary)} of {total}";
+                            bar.Value = state.Progress * 100;
+                            bar.IsIndeterminate = false;
+                            bar.Visibility = Visibility.Visible;
+                            downloadBtn.Visibility = Visibility.Collapsed;
+                            cancelBtn.Visibility = Visibility.Visible;
+                            break;
+                        case PackState.Verifying:
+                            status.Text = "Verifying files and checksums…";
+                            bar.IsIndeterminate = true;
+                            bar.Visibility = Visibility.Visible;
+                            downloadBtn.Visibility = Visibility.Collapsed;
+                            cancelBtn.Visibility = Visibility.Visible;
+                            break;
+                        case PackState.Installed:
+                            status.Text = $"Installed · {total} · {item.License} · {item.Attribution}";
+                            downloadBtn.Visibility = Visibility.Collapsed;
+                            deleteBtn.Visibility = Visibility.Visible;
+                            break;
+                        case PackState.Failed:
+                            status.Text = state.Error ?? "Download failed.";
+                            status.Foreground = Theme.Danger;
+                            SetButtonText(downloadBtn, partial > 0 ? "Resume" : "Download");
+                            if (partial > 0) deleteBtn.Visibility = Visibility.Visible;
+                            break;
+                        default:
+                            if (partial > 0)
+                            {
+                                status.Text = $"Paused · {NetworkFormat.Bytes(Math.Min(partial, item.Bytes), ByteBase.Binary)} of {total} downloaded";
+                                SetButtonText(downloadBtn, "Resume");
+                                deleteBtn.Visibility = Visibility.Visible;
+                            }
+                            else
+                            {
+                                status.Text = $"Not installed · {total} download";
+                                SetButtonText(downloadBtn, "Download");
+                            }
+                            break;
+                    }
+                    RefreshSummary();
+                }
+
+                async Task StartDownload()
+                {
+                    try { await packs.DownloadAsync(item.Id, null, CancellationToken.None); }
+                    catch (OperationCanceledException) { }
+                    catch (Exception ex) { Log.Write($"translation pack download failed: {ex.Message}"); }
+                }
+
+                downloadBtn.Click += (_, _) => _ = StartDownload();
+                refreshers[item.Id] = Refresh;
+                Refresh();
+            }
+
+            void OnPackChanged(string packId)
+            {
+                stack.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (refreshers.TryGetValue(packId, out var refresh)) refresh();
+                    RefreshSummary();
+                }), DispatcherPriority.Background);
+            }
+
+            packs.Changed += OnPackChanged;
+            stack.Unloaded += (_, _) => packs.Changed -= OnPackChanged;
+            stack.Children.Add(UI.Caption($"Packs are stored in: {packs.Root}").Pad(0, 10));
+            return stack;
+        }
+
         void BuildFooter()
         {
             window.ClearLeading();
@@ -712,6 +934,7 @@ public static class SettingsWindow
                 settings.AlertLowFps = defaults.AlertLowFps;
                 settings.AlertLowFpsLimit = defaults.AlertLowFpsLimit;
                 settings.CompressPreset = defaults.CompressPreset; settings.VideoQuality = defaults.VideoQuality;
+                settings.TranslationSource = defaults.TranslationSource; settings.TranslationTarget = defaults.TranslationTarget;
                 Theme.Apply(settings.Theme, settings.ThemeMode);
                 UI.InstallThemeResources();
                 UI.RefreshOpenWindows();
