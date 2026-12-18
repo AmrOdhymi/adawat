@@ -24,51 +24,62 @@ internal static class OverlayWidgets
             Id = "cpu",
             Label = "CPU",
             IsEnabled = settings => settings.SensorOverlayCpu,
-            SetEnabled = (settings, value) => settings.SensorOverlayCpu = value,
+            SetEnabled = (settings, value) => settings.SetOverlayWidgetEnabled("cpu", value),
         },
         new()
         {
             Id = "ram",
             Label = "Memory",
             IsEnabled = settings => settings.SensorOverlayRam,
-            SetEnabled = (settings, value) => settings.SensorOverlayRam = value,
+            SetEnabled = (settings, value) => settings.SetOverlayWidgetEnabled("ram", value),
         },
         new()
         {
             Id = "gpu",
             Label = "GPU",
             IsEnabled = settings => settings.SensorOverlayGpu,
-            SetEnabled = (settings, value) => settings.SensorOverlayGpu = value,
+            SetEnabled = (settings, value) => settings.SetOverlayWidgetEnabled("gpu", value),
         },
         new()
         {
             Id = "fps",
             Label = "FPS",
             IsEnabled = settings => settings.SensorOverlayFps,
-            SetEnabled = (settings, value) => settings.SensorOverlayFps = value,
+            SetEnabled = (settings, value) => settings.SetOverlayWidgetEnabled("fps", value),
         },
         new()
         {
             Id = "storage",
             Label = "Storage",
             IsEnabled = settings => settings.SensorOverlayStorage,
-            SetEnabled = (settings, value) => settings.SensorOverlayStorage = value,
+            SetEnabled = (settings, value) => settings.SetOverlayWidgetEnabled("storage", value),
         },
         new()
         {
             Id = "network",
             Label = "Network",
             IsEnabled = settings => settings.SensorOverlayNetwork,
-            SetEnabled = (settings, value) => settings.SensorOverlayNetwork = value,
+            SetEnabled = (settings, value) => settings.SetOverlayWidgetEnabled("network", value),
         },
         new()
         {
             Id = "music",
             Label = "Music",
             IsEnabled = settings => settings.SensorOverlayMusic,
-            SetEnabled = (settings, value) => settings.SensorOverlayMusic = value,
+            SetEnabled = (settings, value) => settings.SetOverlayWidgetEnabled("music", value),
         },
     ];
 
     public static bool AnyEnabled(Settings settings) => All.Any(widget => widget.IsEnabled(settings));
+
+    /// <summary>Enabled widgets in the user's dragged order.</summary>
+    public static IReadOnlyList<OverlayWidgetInfo> EnabledInOrder(Settings settings)
+    {
+        var result = new List<OverlayWidgetInfo>(All.Count);
+        foreach (var id in settings.OrderedOverlayWidgets())
+        {
+            if (All.FirstOrDefault(widget => widget.Id == id) is { } info) result.Add(info);
+        }
+        return result;
+    }
 }

@@ -387,6 +387,10 @@ public sealed class QuickWheelWindow : Window
             new("spellcheck", L10n.T("Spell Check"), "\uE73E", () => SpellCheckWindow.Present()),
         };
 
-        return all.Where(item => settings.IsQuickToolEnabled(item.Id)).ToList();
+        var order = settings.QuickToolsOrder ?? [];
+        return all
+            .Where(item => settings.IsQuickToolEnabled(item.Id))
+            .OrderBy(item => order.IndexOf(item.Id) is var index && index >= 0 ? index : int.MaxValue)
+            .ToList();
     }
 }

@@ -125,6 +125,8 @@ internal sealed class TaskbarMonitorView : Grid
     private string _diskWrite = "W —";
 
     private StackPanel? _sensorStrip;
+    private StackPanel? _dockStack;
+    private List<int> _sensorDisplayOrder = [0, 1, 2, 3, 4];
     private Grid? _sensorHost;
     private Border? _sensorClip;
     private Border? _sensorTrack;
@@ -310,6 +312,7 @@ internal sealed class TaskbarMonitorView : Grid
         _diskReadValues.Clear();
         _diskWriteValues.Clear();
         _sensorStrip = null;
+        _dockStack = null;
         _sensorHost = null;
         _sensorClip = null;
         _sensorTrack = null;
@@ -633,27 +636,13 @@ internal sealed class TaskbarMonitorView : Grid
 
         var footerText = MutedText(10);
         footerText.Text = "Open Network details";
-        var footerChevron = new TextBlock
-        {
-            Text = "\uE76C",
-            FontFamily = Theme.Icons,
-            FontSize = 10,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        footerChevron.SetResourceReference(TextBlock.ForegroundProperty, "Theme.Accent");
-        var footerGrid = new Grid();
-        footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        footerGrid.Children.Add(footerText);
-        Grid.SetColumn(footerChevron, 1);
-        footerGrid.Children.Add(footerChevron);
         var footer = new Border
         {
             Padding = new Thickness(4, 6, 4, 5),
             Margin = new Thickness(0, 4, 0, 0),
             Background = Brushes.Transparent,
             Cursor = Cursors.Hand,
-            Child = footerGrid,
+            Child = footerText,
             ToolTip = "Open the full Network window",
         };
         footer.SetResourceReference(Border.CornerRadiusProperty, "Theme.RadiusSmall");
@@ -859,6 +848,7 @@ internal sealed class TaskbarMonitorView : Grid
         _dockPill = Capsule(0, "");
         _dockPill.Padding = new Thickness(0);
         var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        _dockStack = stack;
         _dockPill.Child = stack;
         _dockSegments = new Border?[SensorCount];
         _dockDividers = new Border?[SensorCount];
@@ -867,9 +857,8 @@ internal sealed class TaskbarMonitorView : Grid
         {
             var segment = new Border { Width = _dockSegmentWidths[i], Background = Brushes.Transparent };
             var grid = new Grid();
-            if (i > 0)
             {
-                var divider = new Border { Width = 1, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Stretch, Margin = new Thickness(0, 7, 0, 7) };
+                var divider = new Border { Width = 1, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Stretch, Margin = new Thickness(0, 7, 0, 7), Visibility = Visibility.Collapsed };
                 divider.SetResourceReference(Border.BackgroundProperty, "Theme.Line");
                 _dockDividers[i] = divider;
                 grid.Children.Add(divider);
@@ -1144,12 +1133,93 @@ internal sealed class TaskbarMonitorView : Grid
             RefreshFocusDisplay();
             if (!_sensorEnabled.Any(v => v)) CloseFocusPanel();
         }
+
+        ApplyRowOrder();
+        ApplySensorOrder();
     }
 
     /// <summary>
-    /// Places every widget inside the strip's share of the taskbar. The sensor viewport shrinks
-    /// and scrolls horizontally before any widget is folded; only network and music fold into the
-    /// ⋯ capsule, as a last resort. Smart Focus keeps its single slot and the original fold order.
+    /// Applies the saved top-level order of network, music and the sensor block. Disabled widgets
+    /// stay in the tree but are collapsed, and the dot and ⋯ capsule remain at the two ends.
+    /// </summary>
+    private void ApplyRowOrder()
+    {
+        var elements = new Dictionary<string, UIElement?>(StringComparer.Ordinal)
+        {
+            ["network"] = _networkPill,
+            ["music"] = _musicPill,
+            ["sensors"] = _layout == TaskbarLayout.SmartFocus ? _focusPill : _sensorHost,
+        };
+        var desired = new List<UIElement> { _dotPill };
+        var added = new HashSet<UIElement>();
+        foreach (var id in Settings.Current.OrderedTaskbarWidgets())
+        {
+            if (elements.TryGetValue(id, out var element) && element is not null && added.Add(element))
+                desired.Add(element);
+        }
+        foreach (var id in Settings.TaskbarWidgetIds)
+        {
+            if (elements.TryGetValue(id, out var element) && element is not null && added.Add(element))
+                desired.Add(element);
+        }
+        if (_morePill is not null) desired.Add(_morePill);
+        if (_row.Children.Count == desired.Count && desired.Select((element, index) => ReferenceEquals(_row.Children[index], element)).All(same => same))
+            return;
+        _row.Children.Clear();
+        foreach (var element in desired) _row.Children.Add(element);
+    }
+
+    /// <summary>Applies the saved order of the individual sensors inside the dock or glyph strip.</summary>
+    private void ApplySensorOrder()
+    {
+        var settings = Settings.Current;
+        var order = new List<int>(SensorCount);
+        var seen = new HashSet<int>();
+        foreach (var id in settings.OrderedTaskbarSensors())
+        {
+            var index = SensorIndexById(id);
+            if (index >= 0 && seen.Add(index)) order.Add(index);
+        }
+        foreach (var id in settings.TaskbarSensorOrder ?? [])
+        {
+            var index = SensorIndexById(id);
+            if (index >= 0 && seen.Add(index)) order.Add(index);
+        }
+        for (var i = 0; i < SensorCount; i++)
+            if (seen.Add(i)) order.Add(i);
+        _sensorDisplayOrder = order;
+
+        if (_layout == TaskbarLayout.UnifiedDock && _dockStack is not null)
+        {
+            _dockStack.Children.Clear();
+            foreach (var index in order)
+                if (_sensorWidgets[index]?.Element is { } element) _dockStack.Children.Add(element);
+        }
+        else if (_layout == TaskbarLayout.GlyphPills && _sensorStrip is not null)
+        {
+            foreach (var index in order)
+            {
+                if (_sensorWidgets[index]?.Element is not { } element) continue;
+                _sensorStrip.Children.Remove(element);
+                _sensorStrip.Children.Add(element);
+            }
+        }
+    }
+
+    private static int SensorIndexById(string id) => id switch
+    {
+        "cpu" => 0,
+        "ram" => 1,
+        "gpu" => 2,
+        "fps" => 3,
+        "storage" => 4,
+        _ => -1,
+    };
+
+    /// <summary>
+    /// Places every widget inside the strip's share of the taskbar. Network and music always stay
+    /// visible at full width; only the sensor block shrinks, scrolls horizontally, or folds into
+    /// the ⋯ capsule when its viewport would become too narrow to read.
     /// </summary>
     public double Fit(double maxDip)
     {
@@ -1164,16 +1234,9 @@ internal sealed class TaskbarMonitorView : Grid
 
         double Total() => TotalFor(enabled.Where(w => !w.Folded).ToList()) + (enabled.Any(w => w.Folded) ? MoreWidth : 0);
 
-        for (var i = enabled.Count - 1; i >= 0 && Total() > maxDip; i--)
-        {
-            var widget = enabled[i];
-            if (widget == _networkWidget) continue;
-            widget.Folded = true;
-        }
-
-        // The network capsule is the last resort: it folds only when even it cannot fit.
-        if (Total() > maxDip && _networkWidget.Enabled && !_networkWidget.Folded)
-            _networkWidget.Folded = true;
+        // The focus slot is the only foldable widget: network and music stay at full width.
+        if (Total() > maxDip && _focusWidget is { Enabled: true, Folded: false })
+            _focusWidget.Folded = true;
 
         var folded = enabled.Count(w => w.Folded);
         var total = Total();
@@ -1187,41 +1250,34 @@ internal sealed class TaskbarMonitorView : Grid
         var hasSensors = _sensorEnabled.Any(v => v);
         var sensorNatural = hasSensors ? SensorContentWidth() : 0;
 
-        var foldOrder = new List<Widget>();
-        if (_musicWidget.Enabled) foldOrder.Add(_musicWidget);
-        if (_networkWidget.Enabled) foldOrder.Add(_networkWidget);
-
-        double NonSensorTotal() =>
-            foldOrder.Where(w => !w.Folded).Sum(w => w.Width) + (foldOrder.Any(w => w.Folded) ? MoreWidth : 0);
-        double Available() => maxDip - TaskbarMonitor.DotWidth - NonSensorTotal();
+        var nonSensorWidth = 0.0;
+        if (_musicWidget.Enabled) nonSensorWidth += _musicWidget.Width;
+        if (_networkWidget.Enabled) nonSensorWidth += _networkWidget.Width;
+        var baseWidth = TaskbarMonitor.DotWidth + nonSensorWidth;
 
         if (!hasSensors)
         {
-            foreach (var widget in foldOrder)
-            {
-                if (TaskbarMonitor.DotWidth + NonSensorTotal() <= maxDip) break;
-                widget.Folded = true;
-            }
-            var foldedCount = foldOrder.Count(w => w.Folded);
-            var total = TaskbarMonitor.DotWidth + NonSensorTotal();
-            ApplyVisibility(foldedCount, 0, 0);
-            return total;
+            ApplyVisibility(0, 0, 0);
+            return baseWidth;
         }
 
-        // Shrink and scroll the sensors first; fold music, then network, only when the viewport
-        // would become too small to read.
-        foreach (var widget in foldOrder)
+        // Network and music never fold, so only the space left after them is available to the
+        // sensor viewport. Shrink and scroll it while it stays wide enough to read.
+        var available = maxDip - baseWidth;
+        if (available >= SensorMinWidth)
         {
-            if (Available() >= SensorMinWidth) break;
-            widget.Folded = true;
+            var viewport = Math.Min(sensorNatural, available);
+            ApplyVisibility(0, viewport, sensorNatural);
+            return baseWidth + viewport;
         }
 
-        var available = Math.Max(0, Available());
-        var viewport = Math.Min(sensorNatural, available);
-        var folded = foldOrder.Count(w => w.Folded);
-        var totalWidth = TaskbarMonitor.DotWidth + NonSensorTotal() + viewport;
-        ApplyVisibility(folded, viewport, sensorNatural);
-        return totalWidth;
+        // Too narrow for even the minimum viewport: fold the sensor block into the ⋯ capsule.
+        for (var i = 0; i < SensorCount; i++)
+        {
+            if (_sensorWidgets[i] is { Enabled: true } widget) widget.Folded = true;
+        }
+        ApplyVisibility(1, 0, sensorNatural);
+        return baseWidth + MoreWidth;
     }
 
     private double TotalFor(IReadOnlyList<Widget> visible)
@@ -1258,7 +1314,7 @@ internal sealed class TaskbarMonitorView : Grid
             return;
         }
 
-        var hasSensors = _sensorEnabled.Any(v => v);
+        var sensorsVisible = false;
         if (_layout == TaskbarLayout.UnifiedDock)
         {
             // Network and music are ordinary row children in this layout too; leaving them visible
@@ -1271,10 +1327,10 @@ internal sealed class TaskbarMonitorView : Grid
             }
             var visibleSegments = 0;
             var dockWidth = 0.0;
-            for (var i = 0; i < SensorCount; i++)
+            foreach (var i in _sensorDisplayOrder)
             {
                 var widget = _sensorWidgets[i];
-                var show = widget is not null && widget.Enabled;
+                var show = widget is not null && widget.Enabled && !widget.Folded;
                 if (widget?.Element is Border segment) segment.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
                 if (_dockDividers?[i] is { } divider)
                     divider.Visibility = show && visibleSegments > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1284,6 +1340,7 @@ internal sealed class TaskbarMonitorView : Grid
                     dockWidth += _dockSegmentWidths[i];
                 }
             }
+            sensorsVisible = visibleSegments > 0;
             if (_dockPill is not null)
             {
                 _dockPill.Visibility = visibleSegments > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1295,14 +1352,20 @@ internal sealed class TaskbarMonitorView : Grid
             foreach (var widget in _widgets)
             {
                 if (IsSensorWidget(widget))
-                    widget.Element.Visibility = widget.Enabled ? Visibility.Visible : Visibility.Collapsed;
+                {
+                    var show = widget.Enabled && !widget.Folded;
+                    widget.Element.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                    if (show) sensorsVisible = true;
+                }
                 else
+                {
                     widget.Element.Visibility = widget.Enabled && !widget.Folded ? Visibility.Visible : Visibility.Collapsed;
+                }
             }
         }
 
         if (_sensorHost is not null)
-            _sensorHost.Visibility = hasSensors ? Visibility.Visible : Visibility.Collapsed;
+            _sensorHost.Visibility = sensorsVisible ? Visibility.Visible : Visibility.Collapsed;
         UpdateSensorViewport(viewportWidth, sensorNatural);
         _morePill.Visibility = folded > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -2462,10 +2525,35 @@ internal sealed class TaskbarMonitorView : Grid
     private void OpenMoreMenu()
     {
         var menu = UI.Menu();
-        foreach (var widget in _widgets.Where(w => w.Enabled && w.Folded))
-            menu.Items.Add(UI.MenuEntry(widget.Summary(), enabled: false));
+        void Add(Widget widget)
+        {
+            if (widget.Enabled && widget.Folded) menu.Items.Add(UI.MenuEntry(widget.Summary(), enabled: false));
+        }
+        foreach (var id in Settings.Current.OrderedTaskbarWidgets())
+        {
+            switch (id)
+            {
+                case "network":
+                    Add(_networkWidget);
+                    break;
+                case "music":
+                    Add(_musicWidget);
+                    break;
+                case "sensors":
+                    if (_layout == TaskbarLayout.SmartFocus)
+                    {
+                        if (_focusWidget is not null) Add(_focusWidget);
+                    }
+                    else
+                    {
+                        foreach (var index in _sensorDisplayOrder)
+                            if (_sensorWidgets[index] is { } widget) Add(widget);
+                    }
+                    break;
+            }
+        }
         if (menu.Items.Count > 0) menu.Items.Add(new Separator());
-        menu.Items.Add(UI.MenuEntry("Widget settings…", SettingsWindow.Present, "\uE713"));
+        menu.Items.Add(UI.MenuEntry("Widget settings…", () => SettingsWindow.Present(4), "\uE713"));
         menu.Placement = PlacementMode.MousePoint;
         menu.IsOpen = true;
     }

@@ -182,7 +182,7 @@ public sealed class ScreenTranslateOverlayWindow : Window
         _settingsButton = UI.Button("Get language pack…", () =>
         {
             Close();
-            SettingsWindow.Present(9);
+            SettingsWindow.Present(10);
         }, primary: true, icon: "\uE896");
         _settingsButton.Visibility = Visibility.Collapsed;
         _settingsButton.Margin = new Thickness(4, 2, 4, 2);

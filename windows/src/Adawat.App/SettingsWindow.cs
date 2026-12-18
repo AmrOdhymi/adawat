@@ -44,13 +44,14 @@ public static class SettingsWindow
         {
             ("Appearance", "\uE790"),
             ("Shortcuts", "\uE765"),
+            ("General", "\uE713"),
             ("Tools", "\uE90F"),
             ("Taskbar", "\uE7F4"),
+            ("Order", "\uE8CB"),
             ("Alerts", "\uE7BA"),
             ("Network", "\uE968"),
             ("Results", "\uE8A5"),
             ("Compression", "\uE7C3"),
-            ("General", "\uE713"),
             ("Translation", "\uE8C1"),
             ("Backup", "\uE74E"),
         };
@@ -82,14 +83,15 @@ public static class SettingsWindow
             {
                 0 => Appearance(),
                 1 => Shortcuts(),
-                2 => Tools(),
-                3 => Taskbar(),
-                4 => Alerts(),
-                5 => Network(),
-                6 => Results(),
-                7 => Compression(),
-                8 => General(),
-                9 => Translation(),
+                2 => General(),
+                3 => Tools(),
+                4 => Taskbar(),
+                5 => Order(),
+                6 => Alerts(),
+                7 => Network(),
+                8 => Results(),
+                9 => Compression(),
+                10 => Translation(),
                 _ => Backup(),
             };
             host.ScrollToTop();
@@ -282,7 +284,7 @@ public static class SettingsWindow
                 if (focusOptions is not null)
                     focusOptions.Visibility = v == TaskbarLayout.SmartFocus ? Visibility.Visible : Visibility.Collapsed;
             })));
-            stack.Children.Add(UI.Caption("Unified Dock (default) merges CPU, memory, GPU, FPS and disk into one five-column capsule beside compact network and music capsules. Glyph Pills replaces sensor names with small icons and keeps values visible. Both scroll the sensor area horizontally with the mouse wheel, drag, or the slim bar that appears when space is tight, so a narrow taskbar never cuts off a sensor; network and music stay outside and fold into ⋯ only as a last resort. Smart Focus Slot shows one sensor, highlights the most notable one, and opens a 2×3 detail panel on hover or click.").Pad(0, 8));
+            stack.Children.Add(UI.Caption("Unified Dock (default) merges CPU, memory, GPU, FPS and disk into one five-column capsule beside compact network and music capsules. Glyph Pills replaces sensor names with small icons and keeps values visible. Both scroll the sensor area horizontally with the mouse wheel, drag, or the slim bar that appears when space is tight, so a narrow taskbar never cuts off a sensor; network and music always stay visible at full width, and only the sensor box shrinks, scrolls, or folds into ⋯ when even the minimum viewport cannot fit. Smart Focus Slot shows one sensor, highlights the most notable one, and opens a 2×3 detail panel on hover or click. Reorder the widgets and individual sensors in Settings → Order.").Pad(0, 8));
 
             focusOptions = new StackPanel
             {
@@ -313,26 +315,26 @@ public static class SettingsWindow
             Section(stack, "Widgets");
             stack.Children.Add(UI.Check("Network speeds", settings.TaskbarNetwork, v =>
             {
-                settings.TaskbarNetwork = v;
+                settings.SetTaskbarWidgetEnabled("network", v);
                 Save();
                 TaskbarMonitor.RefreshDeferred();
             }).Pad(0, 3));
             stack.Children.Add(UI.Check("Music player with quick transport", settings.TaskbarMusic, v =>
             {
-                settings.TaskbarMusic = v;
+                settings.SetTaskbarWidgetEnabled("music", v);
                 Save();
                 TaskbarMonitor.RefreshDeferred();
             }).Pad(0, 3));
             stack.Children.Add(UI.Check("CPU", settings.TaskbarCpu, v =>
             {
-                settings.TaskbarCpu = v;
+                settings.SetTaskbarSensorEnabled("cpu", v);
                 Save();
                 TaskbarMonitor.RefreshDeferred();
             }).Pad(0, 3));
             StackPanel? ramOptions = null;
             stack.Children.Add(UI.Check("Memory", settings.TaskbarRam, v =>
             {
-                settings.TaskbarRam = v;
+                settings.SetTaskbarSensorEnabled("ram", v);
                 Save();
                 TaskbarMonitor.RefreshDeferred();
                 if (ramOptions is not null)
@@ -354,13 +356,13 @@ public static class SettingsWindow
             stack.Children.Add(ramOptions);
             stack.Children.Add(UI.Check("GPU", settings.TaskbarGpu, v =>
             {
-                settings.TaskbarGpu = v;
+                settings.SetTaskbarSensorEnabled("gpu", v);
                 Save();
                 TaskbarMonitor.RefreshDeferred();
             }).Pad(0, 3));
             stack.Children.Add(UI.Check("FPS", settings.TaskbarFps, v =>
             {
-                settings.TaskbarFps = v;
+                settings.SetTaskbarSensorEnabled("fps", v);
                 Save();
                 SensorBridge.SyncFps();
                 TaskbarMonitor.RefreshDeferred();
@@ -368,7 +370,7 @@ public static class SettingsWindow
             StackPanel? storageOptions = null;
             stack.Children.Add(UI.Check("Storage read/write", settings.TaskbarStorage, v =>
             {
-                settings.TaskbarStorage = v;
+                settings.SetTaskbarSensorEnabled("storage", v);
                 Save();
                 TaskbarMonitor.RefreshDeferred();
                 SensorOverlay.Refresh();
@@ -422,7 +424,7 @@ public static class SettingsWindow
             storageOptions.Children.Add(UI.Row("Storage drive", drivePicker));
             storageOptions.Children.Add(UI.Caption("Storage shows the live read/write pair in megabytes per second, read above write (R 12.3M / W 3.2M), for the chosen volume, a whole physical disk, or all drives combined as one sum, in both the taskbar strip and the overlay. The list covers every ready volume: internal and external hard disks, USB flash drives and memory cards, each with its model, full capacity and free space. When one physical disk holds several ready volumes, a Whole disk entry (for example the full NVMe, or the second hard drive) adds their capacity and read/write rates together and shows NVMe, SSD or DISK on the capsule. The tooltip lists the exact MB/s rates plus used, free and total capacity; the value turns accent when the selection passes 90% used. When the strip runs out of room the sensor capsule scrolls horizontally instead of dropping a sensor.").Pad(0, 8));
             stack.Children.Add(storageOptions);
-            stack.Children.Add(UI.Caption("Hide every widget and the accent dot stays on its own: click it for this menu, drag it up for the Quick Wheel, or drop files on it. In Unified Dock and Glyph Pills the sensor area becomes a horizontal scroll viewport when space is tight — wheel over it, drag it, or use the slim bar at its bottom — while network and music fold into ⋯ only when even the minimum sensor viewport cannot fit. The reserved taskbar width never grows.").Pad(0, 8));
+            stack.Children.Add(UI.Caption("Hide every widget and the accent dot stays on its own: click it for this menu, drag it up for the Quick Wheel, or drop files on it. In Unified Dock and Glyph Pills the sensor area becomes a horizontal scroll viewport when space is tight — wheel over it, drag it, or use the slim bar at its bottom — while network and music always stay visible at full width; only the sensor block folds into ⋯ when even the minimum viewport cannot fit. The reserved taskbar width never grows.").Pad(0, 8));
 
             Section(stack, "Readout");
             stack.Children.Add(UI.Row("Text size", UI.Slider(8, 13, settings.TaskbarReadoutFontSize, v =>
@@ -1281,65 +1283,127 @@ public static class SettingsWindow
             return stack;
         }
 
+        StackPanel Order()
+        {
+            var stack = new StackPanel();
+            void ApplyOrder()
+            {
+                Save();
+                TaskbarMonitor.RefreshDeferred();
+                SensorOverlay.Refresh();
+            }
+
+            var quickMeta = new Dictionary<string, (string Label, string Icon)>(StringComparer.Ordinal)
+            {
+                ["screenshot"] = ("Screenshot", Catalog.Icons.Camera),
+                ["bluetooth"] = ("Bluetooth Transfer", "\uE702"),
+                ["make_qr"] = ("Create QR Code", Catalog.Icons.Qr),
+                ["read_qr"] = ("Read QR Code", Catalog.Icons.Crop),
+                ["keyboard_swap"] = ("Fix Keyboard Layout (Ar/En)", "\uE765"),
+                ["launcher"] = ("Quick Launcher", "\uE71D"),
+                ["notepad"] = ("Notepad", Catalog.Icons.Edit),
+                ["clipboard"] = ("Clipboard History", "\uE77F"),
+                ["documents"] = ("Document Viewer", Catalog.Icons.Document),
+                ["screen_text"] = ("Extract Text (OCR)", Catalog.Icons.TextScan),
+                ["translate"] = ("Translate", "\uE8C1"),
+                ["screen_translate"] = ("Screen Translation", "\uE774"),
+                ["spellcheck"] = ("Spell Check", "\uE73E"),
+            };
+            Section(stack, "Quick Wheel");
+            var quickItems = settings.OrderedQuickTools()
+                .Where(quickMeta.ContainsKey)
+                .Select(id => new OrderList.OrderItem(id, quickMeta[id].Label, quickMeta[id].Icon))
+                .ToList();
+            stack.Children.Add(new OrderList(quickItems, order =>
+            {
+                settings.ReorderQuickTools(order);
+                ApplyOrder();
+            }));
+            stack.Children.Add(UI.Caption("Only enabled tools are listed. Drag a row above or below another to change the order around the wheel; the change applies the next time the wheel opens. A tool turned off here is hidden, and when it is turned on again it is added to the end of the order.").Pad(0, 6));
+
+            Section(stack, "Taskbar strip");
+            var stripMeta = new Dictionary<string, (string Label, string Icon)>(StringComparer.Ordinal)
+            {
+                ["network"] = ("Network speeds", "\uE968"),
+                ["music"] = ("Music player", "\uE8D6"),
+                ["sensors"] = ("Sensors (one block)", "\uE950"),
+            };
+            var stripItems = settings.OrderedTaskbarWidgets()
+                .Where(stripMeta.ContainsKey)
+                .Select(id => new OrderList.OrderItem(id, stripMeta[id].Label, stripMeta[id].Icon))
+                .ToList();
+            stack.Children.Add(new OrderList(stripItems, order =>
+            {
+                settings.ReorderTaskbarWidgets(order);
+                ApplyOrder();
+            }));
+            stack.Children.Add(UI.Caption("Only enabled widgets are listed. Network and music always stay visible at full width; the sensor block is the only one that shrinks, scrolls horizontally, or folds into ⋯ when the strip is narrow. Drag the sensor block alongside Music and Network to place it; a widget turned off here returns to the end when turned on again.").Pad(0, 6));
+
+            Section(stack, "Sensors inside the taskbar box");
+            var sensorMeta = new Dictionary<string, (string Label, string Icon)>(StringComparer.Ordinal)
+            {
+                ["cpu"] = ("CPU", "\uE950"),
+                ["ram"] = ("Memory", "\uE964"),
+                ["gpu"] = ("GPU", "\uE9D9"),
+                ["fps"] = ("FPS", "\uEC4A"),
+                ["storage"] = ("Storage read/write", "\uE8B7"),
+            };
+            var sensorItems = settings.OrderedTaskbarSensors()
+                .Where(sensorMeta.ContainsKey)
+                .Select(id => new OrderList.OrderItem(id, sensorMeta[id].Label, sensorMeta[id].Icon))
+                .ToList();
+            var sensorPanel = new Border
+            {
+                Padding = new Thickness(10, 9, 10, 4),
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 0, 6),
+                Child = new OrderList(sensorItems, order =>
+                {
+                    settings.ReorderTaskbarSensors(order);
+                    ApplyOrder();
+                }),
+            };
+            sensorPanel.SetResourceReference(Border.BackgroundProperty, "Theme.Surface");
+            sensorPanel.SetResourceReference(Border.BorderBrushProperty, "Theme.Line");
+            sensorPanel.SetResourceReference(Border.CornerRadiusProperty, "Theme.RadiusMedium");
+            stack.Children.Add(sensorPanel);
+            stack.Children.Add(UI.Caption("Each enabled sensor is ordered individually inside the shared sensor box; a sensor turned off is hidden and returns to the end when turned on again.").Pad(0, 4));
+
+            Section(stack, "Sensor overlay");
+            var overlayIcons = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["cpu"] = "\uE950",
+                ["ram"] = "\uE964",
+                ["gpu"] = "\uE9D9",
+                ["fps"] = "\uEC4A",
+                ["storage"] = "\uE8B7",
+                ["network"] = "\uE968",
+                ["music"] = "\uE8D6",
+            };
+            var overlayItems = OverlayWidgets.EnabledInOrder(settings)
+                .Select(info => new OrderList.OrderItem(info.Id, info.Label, overlayIcons.GetValueOrDefault(info.Id, "")))
+                .ToList();
+            stack.Children.Add(new OrderList(overlayItems, order =>
+            {
+                settings.ReorderOverlayWidgets(order);
+                ApplyOrder();
+            }));
+            stack.Children.Add(UI.Caption("Only enabled overlay widgets are listed. Drag a row to change their left-to-right order on the floating overlay; the overlay updates immediately. A widget turned off in Taskbar → Sensor overlay returns to the end when turned on again.").Pad(0, 6));
+            return stack;
+        }
+
         void BuildFooter()
         {
             window.ClearLeading();
             window.ClearTrailing();
             window.Leading(UI.Button("Restore Defaults", () =>
             {
-                var defaults = new Settings();
-                settings.Theme = defaults.Theme; settings.ThemeMode = defaults.ThemeMode;
-                settings.ConvertKey = defaults.ConvertKey; settings.ToolsKey = defaults.ToolsKey; settings.ActionsKey = defaults.ActionsKey;
-                settings.OutputLocation = defaults.OutputLocation; settings.ShowResultsInFloat = defaults.ShowResultsInFloat; settings.PlaySounds = defaults.PlaySounds;
-                settings.ConfirmClipboardDelete = defaults.ConfirmClipboardDelete; settings.ConfirmNoteDelete = defaults.ConfirmNoteDelete;
-                settings.ClipboardTextLimit = defaults.ClipboardTextLimit; settings.ClipboardImageLimit = defaults.ClipboardImageLimit;
-                settings.NetworkAdapterId = defaults.NetworkAdapterId;
-                settings.TaskbarNetwork = defaults.TaskbarNetwork;
-                settings.TaskbarMusic = defaults.TaskbarMusic;
-                settings.TaskbarCpu = defaults.TaskbarCpu;
-                settings.TaskbarGpu = defaults.TaskbarGpu;
-                settings.TaskbarFps = defaults.TaskbarFps;
-                settings.TaskbarRam = defaults.TaskbarRam;
-                settings.TaskbarStorage = defaults.TaskbarStorage;
-                settings.StorageVolumeId = defaults.StorageVolumeId;
-                settings.TaskbarRamMode = defaults.TaskbarRamMode;
-                settings.TaskbarLayout = defaults.TaskbarLayout;
-                settings.TaskbarFocusRotate = defaults.TaskbarFocusRotate;
-                settings.TaskbarFocusSensor = defaults.TaskbarFocusSensor;
-                settings.TaskbarReadoutFontSize = defaults.TaskbarReadoutFontSize;
-                settings.TaskbarRateUnit = defaults.TaskbarRateUnit;
-                settings.TaskbarByteBase = defaults.TaskbarByteBase;
-                settings.SensorOverlayEnabled = defaults.SensorOverlayEnabled;
-                foreach (var info in OverlayWidgets.All) info.SetEnabled(settings, info.IsEnabled(defaults));
-                settings.SensorOverlayLeft = defaults.SensorOverlayLeft;
-                settings.SensorOverlayTop = defaults.SensorOverlayTop;
-                settings.AlertsEnabled = defaults.AlertsEnabled;
-                settings.AlertCpuTemp = defaults.AlertCpuTemp;
-                settings.AlertCpuTempLimit = defaults.AlertCpuTempLimit;
-                settings.AlertGpuTemp = defaults.AlertGpuTemp;
-                settings.AlertGpuTempLimit = defaults.AlertGpuTempLimit;
-                settings.AlertCpuLoad = defaults.AlertCpuLoad;
-                settings.AlertCpuLoadLimit = defaults.AlertCpuLoadLimit;
-                settings.AlertGpuLoad = defaults.AlertGpuLoad;
-                settings.AlertGpuLoadLimit = defaults.AlertGpuLoadLimit;
-                settings.AlertRamUsed = defaults.AlertRamUsed;
-                settings.AlertRamUsedLimit = defaults.AlertRamUsedLimit;
-                settings.AlertRamFree = defaults.AlertRamFree;
-                settings.AlertRamFreeLimit = defaults.AlertRamFreeLimit;
-                settings.AlertStorageUsed = defaults.AlertStorageUsed;
-                settings.AlertStorageUsedLimit = defaults.AlertStorageUsedLimit;
-                settings.AlertStorageFree = defaults.AlertStorageFree;
-                settings.AlertStorageFreeLimit = defaults.AlertStorageFreeLimit;
-                settings.AlertLowFps = defaults.AlertLowFps;
-                settings.AlertLowFpsLimit = defaults.AlertLowFpsLimit;
-                settings.CompressPreset = defaults.CompressPreset; settings.VideoQuality = defaults.VideoQuality;
-                settings.TranslationSource = defaults.TranslationSource; settings.TranslationTarget = defaults.TranslationTarget;
-                settings.SpellCheckLanguages = ["ar", "en"];
-                settings.BackupIncludeModels = defaults.BackupIncludeModels; settings.BackupAutoEnabled = defaults.BackupAutoEnabled;
-                settings.BackupAutoDays = defaults.BackupAutoDays; settings.BackupAutoKeep = defaults.BackupAutoKeep; settings.BackupLastAutoUtc = defaults.BackupLastAutoUtc;
+                settings.ResetUserDefaults();
                 Theme.Apply(settings.Theme, settings.ThemeMode);
                 UI.InstallThemeResources();
                 UI.RefreshOpenWindows();
+                GlobalHotkeys.Update();
+                ClipboardHistory.Save(ClipboardHistory.Load());
                 Save();
                 SensorBridge.SyncFps();
                 SensorOverlay.Refresh();

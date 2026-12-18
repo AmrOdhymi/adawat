@@ -159,9 +159,8 @@ internal sealed class SensorOverlayView : Border
         var settings = Settings.Current;
         _row.Children.Clear();
         var first = true;
-        foreach (var info in OverlayWidgets.All)
+        foreach (var info in OverlayWidgets.EnabledInOrder(settings))
         {
-            if (!info.IsEnabled(settings)) continue;
             if (!first) _row.Children.Add(_dividers[info.Id]);
             _row.Children.Add(_cells[info.Id].View);
             first = false;
@@ -186,9 +185,9 @@ internal sealed class SensorOverlayView : Border
     public void UpdateValues()
     {
         var settings = Settings.Current;
-        foreach (var info in OverlayWidgets.All)
+        foreach (var info in OverlayWidgets.EnabledInOrder(settings))
         {
-            if (info.IsEnabled(settings)) _cells[info.Id].Update();
+            _cells[info.Id].Update();
         }
     }
 
@@ -852,7 +851,7 @@ internal sealed class SensorOverlayWindow : Window
     private ContextMenu BuildMenu()
     {
         var menu = UI.Menu();
-        menu.Items.Add(UI.MenuEntry("Sensor overlay settings…", () => SettingsWindow.Present(3), "\uE713"));
+        menu.Items.Add(UI.MenuEntry("Sensor overlay settings…", () => SettingsWindow.Present(4), "\uE713"));
         menu.Items.Add(UI.MenuEntry("Undo fullscreen compatibility fixes", () =>
         {
             var removed = GameOverlayCompat.Undo();

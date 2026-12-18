@@ -48,6 +48,15 @@ public sealed class Settings
     private static readonly string FilePath = Path.Combine(Folder, "settings.json");
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
+    public static readonly IReadOnlyList<string> QuickToolIds =
+        ["screenshot", "bluetooth", "make_qr", "read_qr", "keyboard_swap", "launcher", "notepad", "clipboard", "documents", "screen_text", "translate", "screen_translate", "spellcheck"];
+
+    public static readonly IReadOnlyList<string> TaskbarWidgetIds = ["network", "music", "sensors"];
+
+    public static readonly IReadOnlyList<string> TaskbarSensorIds = ["cpu", "ram", "gpu", "fps", "storage"];
+
+    public static readonly IReadOnlyList<string> OverlayWidgetIds = ["cpu", "ram", "gpu", "fps", "storage", "network", "music"];
+
     public static Settings Current { get; } = Load();
 
     public AppTheme Theme { get; set; } = AppTheme.PaperInk;
@@ -58,7 +67,8 @@ public sealed class Settings
     public ModifierKey ActionsKey { get; set; } = ModifierKey.Alt;
     public string FloatHotkey { get; set; } = "Ctrl+Shift+F";
     public string QuickWheelHotkey { get; set; } = "Ctrl+Space";
-    public List<string> EnabledQuickTools { get; set; } = ["screenshot", "bluetooth", "make_qr", "read_qr", "keyboard_swap", "launcher", "notepad", "clipboard", "documents", "screen_text", "translate", "screen_translate", "spellcheck"];
+    public List<string> EnabledQuickTools { get; set; } = [.. QuickToolIds];
+    public List<string> QuickToolsOrder { get; set; } = [.. QuickToolIds];
 
     /// <summary>Bumped when a new quick-wheel tool must appear for existing settings files. Zero means
     /// the file predates the field, so the migration adds the tools introduced since.</summary>
@@ -96,6 +106,12 @@ public sealed class Settings
     /// <summary>Read/write rates of one storage drive, or of every drive combined, chosen with <see cref="StorageVolumeId"/>.</summary>
     public bool TaskbarStorage { get; set; } = true;
 
+    /// <summary>Top-level order of network, music and the sensor box in the taskbar strip.</summary>
+    public List<string> TaskbarOrder { get; set; } = [.. TaskbarWidgetIds];
+
+    /// <summary>Order of the individual sensors inside the taskbar sensor box.</summary>
+    public List<string> TaskbarSensorOrder { get; set; } = [.. TaskbarSensorIds];
+
     /// <summary>Drive letter to monitor, such as <c>C:</c>, <c>PHYS0</c> for one whole physical disk, or <c>ALL</c> for every volume combined. Empty follows the first volume.</summary>
     public string StorageVolumeId { get; set; } = "";
 
@@ -124,6 +140,9 @@ public sealed class Settings
     public bool SensorOverlayNetwork { get; set; } = true;
     public bool SensorOverlayMusic { get; set; } = true;
 
+    /// <summary>Left-to-right order of the enabled widgets on the floating sensor overlay.</summary>
+    public List<string> OverlayWidgetOrder { get; set; } = [.. OverlayWidgetIds];
+
     /// <summary>Last dragged overlay position in device-independent pixels; null puts it at the top-right.</summary>
     public double? SensorOverlayLeft { get; set; }
     public double? SensorOverlayTop { get; set; }
@@ -145,8 +164,202 @@ public sealed class Settings
     public void SetQuickToolEnabled(string id, bool enabled)
     {
         EnabledQuickTools ??= [];
-        if (enabled && !EnabledQuickTools.Contains(id)) EnabledQuickTools.Add(id);
-        else if (!enabled) EnabledQuickTools.Remove(id);
+        QuickToolsOrder ??= [];
+        if (enabled)
+        {
+            if (!EnabledQuickTools.Contains(id))
+            {
+                EnabledQuickTools.Add(id);
+                AppendOrder(QuickToolsOrder, id);
+            }
+        }
+        else
+        {
+            EnabledQuickTools.Remove(id);
+        }
+    }
+
+    /// <summary>Stores a new drag order for the enabled tools without dropping disabled ids.</summary>
+    public void ReorderQuickTools(IReadOnlyList<string> enabledOrder) =>
+        QuickToolsOrder = MergeOrder(QuickToolsOrder, QuickToolIds, enabledOrder);
+
+    public List<string> OrderedQuickTools() => OrderEnabled(QuickToolsOrder, QuickToolIds, IsQuickToolEnabled);
+
+    public bool IsTaskbarWidgetEnabled(string id) => id switch
+    {
+        "network" => TaskbarNetwork,
+        "music" => TaskbarMusic,
+        "sensors" => TaskbarCpu || TaskbarRam || TaskbarGpu || TaskbarFps || TaskbarStorage,
+        _ => false,
+    };
+
+    public bool IsTaskbarSensorEnabled(string id) => id switch
+    {
+        "cpu" => TaskbarCpu,
+        "ram" => TaskbarRam,
+        "gpu" => TaskbarGpu,
+        "fps" => TaskbarFps,
+        "storage" => TaskbarStorage,
+        _ => false,
+    };
+
+    public void SetTaskbarWidgetEnabled(string id, bool enabled)
+    {
+        TaskbarOrder ??= [];
+        if (id == "network")
+        {
+            if (enabled && !TaskbarNetwork) AppendOrder(TaskbarOrder, id);
+            TaskbarNetwork = enabled;
+        }
+        else if (id == "music")
+        {
+            if (enabled && !TaskbarMusic) AppendOrder(TaskbarOrder, id);
+            TaskbarMusic = enabled;
+        }
+    }
+
+    public void SetTaskbarSensorEnabled(string id, bool enabled)
+    {
+        TaskbarSensorOrder ??= [];
+        TaskbarOrder ??= [];
+        var wasEnabled = IsTaskbarSensorEnabled(id);
+        var hadSensors = IsTaskbarWidgetEnabled("sensors");
+        switch (id)
+        {
+            case "cpu": TaskbarCpu = enabled; break;
+            case "ram": TaskbarRam = enabled; break;
+            case "gpu": TaskbarGpu = enabled; break;
+            case "fps": TaskbarFps = enabled; break;
+            case "storage": TaskbarStorage = enabled; break;
+            default: return;
+        }
+        if (!enabled) return;
+        if (!wasEnabled) AppendOrder(TaskbarSensorOrder, id);
+        if (!hadSensors) AppendOrder(TaskbarOrder, "sensors");
+    }
+
+    public void ReorderTaskbarWidgets(IReadOnlyList<string> enabledOrder) =>
+        TaskbarOrder = MergeOrder(TaskbarOrder, TaskbarWidgetIds, enabledOrder);
+
+    public void ReorderTaskbarSensors(IReadOnlyList<string> enabledOrder) =>
+        TaskbarSensorOrder = MergeOrder(TaskbarSensorOrder, TaskbarSensorIds, enabledOrder);
+
+    public List<string> OrderedTaskbarWidgets() => OrderEnabled(TaskbarOrder, TaskbarWidgetIds, IsTaskbarWidgetEnabled);
+
+    public List<string> OrderedTaskbarSensors() => OrderEnabled(TaskbarSensorOrder, TaskbarSensorIds, IsTaskbarSensorEnabled);
+
+    public bool IsOverlayWidgetEnabled(string id) => id switch
+    {
+        "cpu" => SensorOverlayCpu,
+        "ram" => SensorOverlayRam,
+        "gpu" => SensorOverlayGpu,
+        "fps" => SensorOverlayFps,
+        "storage" => SensorOverlayStorage,
+        "network" => SensorOverlayNetwork,
+        "music" => SensorOverlayMusic,
+        _ => false,
+    };
+
+    public void SetOverlayWidgetEnabled(string id, bool enabled)
+    {
+        if (!OverlayWidgetIds.Contains(id)) return;
+        OverlayWidgetOrder ??= [];
+        var wasEnabled = IsOverlayWidgetEnabled(id);
+        switch (id)
+        {
+            case "cpu": SensorOverlayCpu = enabled; break;
+            case "ram": SensorOverlayRam = enabled; break;
+            case "gpu": SensorOverlayGpu = enabled; break;
+            case "fps": SensorOverlayFps = enabled; break;
+            case "storage": SensorOverlayStorage = enabled; break;
+            case "network": SensorOverlayNetwork = enabled; break;
+            case "music": SensorOverlayMusic = enabled; break;
+        }
+        if (enabled && !wasEnabled) AppendOrder(OverlayWidgetOrder, id);
+    }
+
+    public void ReorderOverlayWidgets(IReadOnlyList<string> enabledOrder) =>
+        OverlayWidgetOrder = MergeOrder(OverlayWidgetOrder, OverlayWidgetIds, enabledOrder);
+
+    public List<string> OrderedOverlayWidgets() => OrderEnabled(OverlayWidgetOrder, OverlayWidgetIds, IsOverlayWidgetEnabled);
+
+    private static void AppendOrder(List<string> order, string id)
+    {
+        order.RemoveAll(item => string.Equals(item, id, StringComparison.Ordinal));
+        order.Add(id);
+    }
+
+    private static List<string> OrderEnabled(List<string>? order, IReadOnlyList<string> known, Func<string, bool> enabled)
+    {
+        var result = new List<string>(known.Count);
+        if (order is not null)
+        {
+            foreach (var id in order)
+            {
+                if (known.Contains(id) && enabled(id) && !result.Contains(id)) result.Add(id);
+            }
+        }
+        foreach (var id in known)
+        {
+            if (enabled(id) && !result.Contains(id)) result.Add(id);
+        }
+        return result;
+    }
+
+    private static List<string> MergeOrder(List<string>? current, IReadOnlyList<string> known, IReadOnlyList<string> enabledOrder)
+    {
+        var result = new List<string>(known.Count);
+        foreach (var id in enabledOrder)
+        {
+            if (known.Contains(id) && !result.Contains(id)) result.Add(id);
+        }
+        if (current is not null)
+        {
+            foreach (var id in current)
+            {
+                if (known.Contains(id) && !result.Contains(id)) result.Add(id);
+            }
+        }
+        foreach (var id in known)
+        {
+            if (!result.Contains(id)) result.Add(id);
+        }
+        return result;
+    }
+
+    private static List<string> NormalizeOrder(List<string>? current, IReadOnlyList<string> known, ref bool changed)
+    {
+        var result = new List<string>(known.Count);
+        if (current is not null)
+        {
+            foreach (var raw in current)
+            {
+                var id = raw?.Trim() ?? "";
+                var canonical = known.FirstOrDefault(item => string.Equals(item, id, StringComparison.OrdinalIgnoreCase));
+                if (canonical is null)
+                {
+                    changed = true;
+                    continue;
+                }
+                if (!string.Equals(raw, canonical, StringComparison.Ordinal)) changed = true;
+                if (result.Contains(canonical))
+                {
+                    changed = true;
+                    continue;
+                }
+                result.Add(canonical);
+            }
+        }
+        foreach (var id in known)
+        {
+            if (!result.Contains(id))
+            {
+                result.Add(id);
+                changed = true;
+            }
+        }
+        if (current is null || !result.SequenceEqual(current, StringComparer.Ordinal)) changed = true;
+        return result;
     }
 
     public OutputLocation OutputLocation { get; set; } = OutputLocation.NextToOriginal;
@@ -204,6 +417,94 @@ public sealed class Settings
     public int BackupAutoKeep { get; set; } = 5;
     /// <summary>UTC timestamp (round-trip format) of the last successful automatic backup.</summary>
     public string BackupLastAutoUtc { get; set; } = "";
+
+    /// <summary>
+    /// Restores user-facing preferences to a fresh Settings instance. Onboarding, the elevated
+    /// sensor helper state, the last wheel mode and the quick-tools migration version are kept.
+    /// </summary>
+    public void ResetUserDefaults()
+    {
+        var defaults = new Settings();
+        Theme = defaults.Theme;
+        ThemeMode = defaults.ThemeMode;
+        ConvertKey = defaults.ConvertKey;
+        ToolsKey = defaults.ToolsKey;
+        ActionsKey = defaults.ActionsKey;
+        FloatHotkey = defaults.FloatHotkey;
+        QuickWheelHotkey = defaults.QuickWheelHotkey;
+        EnabledQuickTools = [.. QuickToolIds];
+        QuickToolsOrder = [.. QuickToolIds];
+        OcrLanguage = defaults.OcrLanguage;
+        TranslationSource = defaults.TranslationSource;
+        TranslationTarget = defaults.TranslationTarget;
+        SpellCheckLanguages = [.. defaults.SpellCheckLanguages];
+        NetworkAdapterId = defaults.NetworkAdapterId;
+        TaskbarNetwork = defaults.TaskbarNetwork;
+        TaskbarMusic = defaults.TaskbarMusic;
+        TaskbarCpu = defaults.TaskbarCpu;
+        TaskbarGpu = defaults.TaskbarGpu;
+        TaskbarFps = defaults.TaskbarFps;
+        TaskbarRam = defaults.TaskbarRam;
+        TaskbarStorage = defaults.TaskbarStorage;
+        TaskbarOrder = [.. TaskbarWidgetIds];
+        TaskbarSensorOrder = [.. TaskbarSensorIds];
+        StorageVolumeId = defaults.StorageVolumeId;
+        TaskbarRamMode = defaults.TaskbarRamMode;
+        TaskbarLayout = defaults.TaskbarLayout;
+        TaskbarFocusRotate = defaults.TaskbarFocusRotate;
+        TaskbarFocusSensor = defaults.TaskbarFocusSensor;
+        SensorOverlayEnabled = defaults.SensorOverlayEnabled;
+        SensorOverlayCpu = defaults.SensorOverlayCpu;
+        SensorOverlayRam = defaults.SensorOverlayRam;
+        SensorOverlayGpu = defaults.SensorOverlayGpu;
+        SensorOverlayFps = defaults.SensorOverlayFps;
+        SensorOverlayStorage = defaults.SensorOverlayStorage;
+        SensorOverlayNetwork = defaults.SensorOverlayNetwork;
+        SensorOverlayMusic = defaults.SensorOverlayMusic;
+        OverlayWidgetOrder = [.. OverlayWidgetIds];
+        SensorOverlayLeft = defaults.SensorOverlayLeft;
+        SensorOverlayTop = defaults.SensorOverlayTop;
+        TaskbarReadoutFontSize = defaults.TaskbarReadoutFontSize;
+        TaskbarRateUnit = defaults.TaskbarRateUnit;
+        TaskbarByteBase = defaults.TaskbarByteBase;
+        OutputLocation = defaults.OutputLocation;
+        ShowResultsInFloat = defaults.ShowResultsInFloat;
+        PlaySounds = defaults.PlaySounds;
+        ConfirmClipboardDelete = defaults.ConfirmClipboardDelete;
+        ConfirmNoteDelete = defaults.ConfirmNoteDelete;
+        ClipboardTextLimit = defaults.ClipboardTextLimit;
+        ClipboardImageLimit = defaults.ClipboardImageLimit;
+        ImageQuality = defaults.ImageQuality;
+        ResizeMaxPixels = defaults.ResizeMaxPixels;
+        VideoQuality = defaults.VideoQuality;
+        CompressPreset = defaults.CompressPreset;
+        CompressImageMaxPixels = defaults.CompressImageMaxPixels;
+        CompressVideoMaxHeight = defaults.CompressVideoMaxHeight;
+        AlertsEnabled = defaults.AlertsEnabled;
+        AlertCpuTemp = defaults.AlertCpuTemp;
+        AlertCpuTempLimit = defaults.AlertCpuTempLimit;
+        AlertGpuTemp = defaults.AlertGpuTemp;
+        AlertGpuTempLimit = defaults.AlertGpuTempLimit;
+        AlertCpuLoad = defaults.AlertCpuLoad;
+        AlertCpuLoadLimit = defaults.AlertCpuLoadLimit;
+        AlertGpuLoad = defaults.AlertGpuLoad;
+        AlertGpuLoadLimit = defaults.AlertGpuLoadLimit;
+        AlertRamUsed = defaults.AlertRamUsed;
+        AlertRamUsedLimit = defaults.AlertRamUsedLimit;
+        AlertRamFree = defaults.AlertRamFree;
+        AlertRamFreeLimit = defaults.AlertRamFreeLimit;
+        AlertStorageUsed = defaults.AlertStorageUsed;
+        AlertStorageUsedLimit = defaults.AlertStorageUsedLimit;
+        AlertStorageFree = defaults.AlertStorageFree;
+        AlertStorageFreeLimit = defaults.AlertStorageFreeLimit;
+        AlertLowFps = defaults.AlertLowFps;
+        AlertLowFpsLimit = defaults.AlertLowFpsLimit;
+        BackupIncludeModels = defaults.BackupIncludeModels;
+        BackupAutoEnabled = defaults.BackupAutoEnabled;
+        BackupAutoDays = defaults.BackupAutoDays;
+        BackupAutoKeep = defaults.BackupAutoKeep;
+        BackupLastAutoUtc = defaults.BackupLastAutoUtc;
+    }
 
     public void Save()
     {
@@ -278,6 +579,11 @@ public sealed class Settings
             }
             if (cleaned.Count != SpellCheckLanguages.Count) { SpellCheckLanguages = cleaned; changed = true; }
         }
+
+        QuickToolsOrder = NormalizeOrder(QuickToolsOrder, QuickToolIds, ref changed);
+        TaskbarOrder = NormalizeOrder(TaskbarOrder, TaskbarWidgetIds, ref changed);
+        TaskbarSensorOrder = NormalizeOrder(TaskbarSensorOrder, TaskbarSensorIds, ref changed);
+        OverlayWidgetOrder = NormalizeOrder(OverlayWidgetOrder, OverlayWidgetIds, ref changed);
 
         var translationPair = Translation.TranslationCatalog.NormalizePair(TranslationSource, TranslationTarget);
         if (!string.Equals(TranslationSource, translationPair.Source, StringComparison.Ordinal)) { TranslationSource = translationPair.Source; changed = true; }
