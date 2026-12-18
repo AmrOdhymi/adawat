@@ -1,7 +1,12 @@
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Markup;
 using Adawat.App.Wheel;
 using Adawat.Core;
+using Adawat.Core.Firewall;
 
 namespace Adawat.App;
 
@@ -12,8 +17,10 @@ public static class Program
     {
         // The elevated sensor helper has no UI, no single-instance mutex and no WPF application.
         if (args.Length > 0 && args[0] == "--sensor-helper") return SensorHelperRuntime.Run(args);
-        // Firewall changes run in a short-lived elevated copy and answer through temp files.
-        if (args.Length > 0 && args[0] == Adawat.Core.Firewall.FirewallManager.HelperArgument) return RunFirewallHelper(args);
+        // The persistent firewall helper stays alive while Adawat runs and answers on a named pipe.
+        if (args.Length > 0 && args[0] == FirewallManager.HelperServerArgument) return RunFirewallHelperServer(args);
+        // Firewall changes can also run in a short-lived elevated copy and answer through temp files.
+        if (args.Length > 0 && args[0] == FirewallManager.HelperArgument) return RunFirewallHelper(args);
 
         // Test and documentation modes render a window to a picture and exit; they never touch the running app.
         if (args.Length > 0 && args[0].StartsWith("--snapshot"))
@@ -64,6 +71,117 @@ public static class Program
         }
     }
 
+    private static int RunFirewallHelperServer(string[] args)
+    {
+        if (args.Length < 2)
+        {
+            Console.Error.WriteLine("usage: Adawat --firewall-helper-server <pipe-name>");
+            return 2;
+        }
+
+        try
+        {
+            using var server = CreateFirewallPipe(args[1]);
+
+            // If the UI never connects (for example the user closes Adawat while UAC is pending),
+            // do not leave an elevated process waiting forever.
+            if (!server.WaitForConnectionAsync().Wait(TimeSpan.FromSeconds(30))) return 0;
+
+            using var reader = new StreamReader(server, new UTF8Encoding(false), false, 4096, leaveOpen: true);
+            using var writer = new StreamWriter(server, new UTF8Encoding(false), 4096, leaveOpen: true)
+            {
+                AutoFlush = true,
+                NewLine = "\n",
+            };
+
+            while (true)
+            {
+                var line = reader.ReadLine();
+                if (line is null) break;
+
+                FirewallResponse response;
+                try
+                {
+                    var request = JsonSerializer.Deserialize<FirewallRequest>(line, FirewallManager.LineJson)
+                                  ?? throw new JsonException("The firewall request is empty.");
+                    if (string.Equals((request.Action ?? "").Trim(), "shutdown", StringComparison.OrdinalIgnoreCase)) break;
+                    response = FirewallManager.Execute(request);
+                }
+                catch (JsonException)
+                {
+                    response = new FirewallResponse { Success = false, Message = "The firewall request could not be read." };
+                }
+                catch (Exception e)
+                {
+                    response = new FirewallResponse { Success = false, Message = e.Message };
+                }
+                writer.WriteLine(JsonSerializer.Serialize(response, FirewallManager.LineJson));
+            }
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine(e);
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// The elevated helper creates this pipe with CurrentUserOnly so the normal app (same user,
+    /// Medium integrity) can connect while other users cannot. The pipe name carries a random
+    /// nonce chosen by the UI, so an unrelated process cannot squat on a predictable name.
+    /// A pipe gets no explicit mandatory label by default; label it Medium (no-write-up) so a
+    /// Low-integrity process of the same user cannot drive elevated firewall changes, while the
+    /// Medium-integrity UI still can. If labelling fails the pipe still works for the same user.
+    /// </summary>
+    private static NamedPipeServerStream CreateFirewallPipe(string pipeName)
+    {
+        var server = new NamedPipeServerStream(
+            pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
+        try
+        {
+            if (ConvertStringSecurityDescriptorToSecurityDescriptorW("S:(ML;;NW;;;ME)", 1, out var descriptor, out _))
+            {
+                try
+                {
+                    if (GetSecurityDescriptorSacl(descriptor, out _, out var sacl, out _))
+                    {
+                        var result = SetSecurityInfo(
+                            server.SafePipeHandle.DangerousGetHandle(), SealKernelObject, LabelSecurityInformation,
+                            IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, sacl);
+                        if (result != 0) Console.Error.WriteLine($"firewall pipe label failed: {result}");
+                    }
+                }
+                finally { LocalFree(descriptor); }
+            }
+            else
+            {
+                Console.Error.WriteLine($"firewall pipe label SDDL failed: {Marshal.GetLastWin32Error()}");
+            }
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"firewall pipe label error: {e.Message}");
+        }
+        return server;
+    }
+
+    private const int SealKernelObject = 6;
+    private const uint LabelSecurityInformation = 0x10;
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string sddl, uint revision, out IntPtr descriptor, out uint size);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetSecurityDescriptorSacl(IntPtr descriptor, out bool present, out IntPtr sacl, out bool defaulted);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern uint SetSecurityInfo(IntPtr handle, int objectType, uint securityInfo, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr memory);
+
     private static bool AcquireSingleInstance(Mutex mutex, TimeSpan wait)
     {
         var deadline = DateTime.UtcNow + wait;
@@ -108,6 +226,11 @@ public sealed class AdawatApp : Application
         Log.Write($"started {typeof(AdawatApp).Assembly.GetName().Version} on {Environment.OSVersion}");
         Theme.ApplyFromSettings();
         UI.InstallThemeResources();
+        // Ask for administrator rights once at startup and keep the short-lived helper alive for
+        // the whole session, so blocking a program never asks for UAC again. Tests and snapshots
+        // use their own profile and skip this prompt.
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ADAWAT_PROFILE_DIR")))
+            _ = Task.Run(() => FirewallClient.WarmUpAsync(interactive: true));
         NetworkMonitor.Start();
         SystemMonitor.Start();
         SensorHelper.StartIfEnabled();
@@ -178,6 +301,7 @@ public sealed class AdawatApp : Application
         Step("network monitor", NetworkMonitor.Stop);
         Step("storage monitor", StorageMonitor.Stop);
         Step("system monitor", SystemMonitor.Stop);
+        Step("firewall helper", FirewallClient.Shutdown);
         // Stops the elevated helper, PresentMon and the running logon-task instance before the UI
         // process goes away; the task definition stays for the next logon.
         Step("sensor helper", SensorHelper.ShutdownForAppExit);

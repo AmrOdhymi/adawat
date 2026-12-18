@@ -45,6 +45,17 @@ public static class UI
         return button;
     }
 
+    /// <summary>A filled red button for destructive actions such as blocking all connections.</summary>
+    public static Button DangerButton(string title, Action click, string? icon = null)
+    {
+        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        if (icon != null) { content.Children.Add(Icon(icon, 12, Theme.OnAccent)); content.Children.Add(new Border { Width = 6 }); }
+        content.Children.Add(Text(title, 13, FontWeights.Medium, Theme.OnAccent));
+        var button = new Button { Content = content, Style = DangerButtonStyle(), Cursor = Cursors.Hand };
+        button.Click += (_, _) => click();
+        return button;
+    }
+
     public static Button IconButton(string glyph, Action click, string help, double size = 26)
     {
         var button = new Button
@@ -56,6 +67,37 @@ public static class UI
     }
 
     private static readonly Dictionary<(bool, bool), Style> Styles = new();
+    private static Style? _dangerButtonStyle;
+
+    private static Style DangerButtonStyle()
+    {
+        if (_dangerButtonStyle is not null) return _dangerButtonStyle;
+        var template = new ControlTemplate(typeof(Button));
+        var border = new FrameworkElementFactory(typeof(Border), "Back");
+        border.Radius("Theme.RadiusControl");
+        border.SetResourceReference(Border.BackgroundProperty, "Theme.Danger");
+        border.SetValue(Border.PaddingProperty, new Thickness(14, 6, 14, 6));
+        border.SetValue(FrameworkElement.MinHeightProperty, 30.0);
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        border.AppendChild(presenter);
+        template.VisualTree = border;
+        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(UIElement.OpacityProperty, 0.88));
+        var pressed = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
+        pressed.Setters.Add(new Setter(UIElement.OpacityProperty, 0.76));
+        var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+        disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.4));
+        template.Triggers.Add(hover);
+        template.Triggers.Add(pressed);
+        template.Triggers.Add(disabled);
+        var style = new Style(typeof(Button));
+        style.Setters.Add(new Setter(Control.TemplateProperty, template));
+        style.Setters.Add(new Setter(Control.FocusVisualStyleProperty, null));
+        _dangerButtonStyle = style;
+        return style;
+    }
 
     private static Style ButtonStyle(bool primary, bool round = false)
     {
@@ -148,6 +190,70 @@ public static class UI
         box.Checked += (_, _) => changed(true);
         box.Unchecked += (_, _) => changed(false);
         return box;
+    }
+
+    /// <summary>An on/off pill switch with a label; <paramref name="changed"/> receives the new state.</summary>
+    public static ToggleButton Switch(string title, bool value, Action<bool> changed)
+    {
+        var template = new ControlTemplate(typeof(ToggleButton));
+        var panel = new FrameworkElementFactory(typeof(StackPanel));
+        panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        panel.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+
+        var track = new FrameworkElementFactory(typeof(Border), "Track");
+        track.SetValue(FrameworkElement.WidthProperty, 38.0);
+        track.SetValue(FrameworkElement.HeightProperty, 22.0);
+        track.SetValue(Border.CornerRadiusProperty, new CornerRadius(11));
+        track.SetValue(Border.PaddingProperty, new Thickness(3));
+        track.SetResourceReference(Border.BackgroundProperty, "Theme.ButtonFill");
+        track.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+
+        var knob = new FrameworkElementFactory(typeof(Border), "Knob");
+        knob.SetValue(FrameworkElement.WidthProperty, 16.0);
+        knob.SetValue(FrameworkElement.HeightProperty, 16.0);
+        knob.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+        knob.SetResourceReference(Border.BackgroundProperty, "Theme.Muted");
+        knob.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+        track.AppendChild(knob);
+        panel.AppendChild(track);
+
+        var content = new FrameworkElementFactory(typeof(ContentPresenter));
+        content.SetValue(FrameworkElement.MarginProperty, new Thickness(8, 0, 0, 0));
+        content.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        content.SetValue(ContentPresenter.ContentProperty, new TemplateBindingExtension(ContentControl.ContentProperty));
+        content.SetValue(ContentPresenter.ContentTemplateProperty, new TemplateBindingExtension(ContentControl.ContentTemplateProperty));
+        panel.AppendChild(content);
+        template.VisualTree = panel;
+
+        var selected = new Trigger { Property = ToggleButton.IsCheckedProperty, Value = true };
+        selected.Setters.Add(new Setter(Border.BackgroundProperty, Res("Theme.Accent"), "Track"));
+        selected.Setters.Add(new Setter(Border.BackgroundProperty, Res("Theme.OnAccent"), "Knob"));
+        selected.Setters.Add(new Setter(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Right, "Knob"));
+        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(UIElement.OpacityProperty, 0.86));
+        var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+        disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45));
+        template.Triggers.Add(selected);
+        template.Triggers.Add(hover);
+        template.Triggers.Add(disabled);
+
+        var style = new Style(typeof(ToggleButton));
+        style.Setters.Add(new Setter(Control.TemplateProperty, template));
+        style.Setters.Add(new Setter(Control.FocusVisualStyleProperty, null));
+        style.Setters.Add(new Setter(Control.CursorProperty, Cursors.Hand));
+        style.Setters.Add(new Setter(Control.ForegroundProperty, Res("Theme.Ink")));
+        style.Setters.Add(new Setter(Control.FontFamilyProperty, Res("Theme.Font")));
+        style.Setters.Add(new Setter(Control.FontSizeProperty, 12.5));
+        style.Setters.Add(new Setter(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center));
+
+        var toggle = new ToggleButton
+        {
+            Content = Text(title, 12.5, FontWeights.Medium, Theme.Ink),
+            IsChecked = value,
+            Style = style,
+        };
+        toggle.Click += (_, _) => changed(toggle.IsChecked == true);
+        return toggle;
     }
 
     /// <summary>A slider with its value written beside it and a reset arrow.</summary>

@@ -9,13 +9,14 @@ using Adawat.Core.Firewall;
 namespace Adawat.App;
 
 /// <summary>
-/// Lists the programs that currently own TCP/UDP endpoints and lets the user block or unblock
-/// each executable through an Adawat-owned Windows Firewall outbound rule. Listing needs no
-/// elevation; changing a rule launches a short-lived elevated helper and asks for approval.
+/// A NetLimiter-style firewall view of programs that own TCP/UDP endpoints. Listing needs no
+/// elevation; an elevated helper started once at app startup applies per-program and global
+/// Windows Firewall block rules, resets existing IPv4 TCP connections, and keeps the UI responsive.
 /// </summary>
 public static class NetworkProgramsWindow
 {
     private static ToolWindow? _open;
+    private const double FirewallColumnWidth = 136;
 
     public static void Present()
     {
@@ -27,17 +28,22 @@ public static class NetworkProgramsWindow
 
     public static ToolWindow Make()
     {
-        var window = new ToolWindow("Network Programs", 820);
+        var window = new ToolWindow("Network Programs", 900);
         var all = new List<NetworkProgramInfo>();
         var blocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var filter = "";
         var busy = false;
         var scanning = false;
+        var granting = false;
         var closed = false;
+        var readable = true;
+        var blockingEnabled = false;
+        var allBlocked = false;
         var lastUpdated = DateTime.MinValue;
         var lastSignature = "";
+        var stateVersion = 0;
 
-        var summary = UI.Text("Scanning network connections...", 13.5, FontWeights.SemiBold, Theme.Ink);
+        var summary = UI.Text("Scanning network connections...", 14, FontWeights.SemiBold, Theme.Ink);
         var updated = UI.Caption("Starting...");
         updated.HorizontalAlignment = HorizontalAlignment.Right;
         updated.VerticalAlignment = VerticalAlignment.Center;
@@ -49,43 +55,128 @@ public static class NetworkProgramsWindow
         Grid.SetColumn(updated, 1);
         summaryRow.Children.Add(updated);
 
-        var intro = UI.Caption("TCP and UDP endpoints, excluding loopback. Block Internet adds an outbound block rule in Windows Firewall for the executable (all profiles, every running instance). Administrator approval is required for changes; listing needs none.").Pad(0, 6);
+        var intro = UI.Caption("Live view of programs using TCP/UDP endpoints outside loopback. Blocking creates outbound and inbound Windows Firewall rules for the executable, applies to every running instance, and resets existing IPv4 TCP connections so the block takes effect immediately.").Pad(0, 4);
 
+        // ---- Administrator helper strip ------------------------------------
+        var adminDot = new Border
+        {
+            Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = Theme.Muted,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0),
+        };
+        var adminText = UI.Text("Administrator helper is starting...", 12, FontWeights.Medium, Theme.Ink);
+        adminText.TextTrimming = TextTrimming.CharacterEllipsis;
+        adminText.ToolTip = "Adawat asks for administrator approval once per session and keeps a helper ready for firewall changes.";
+        var grantButton = UI.Button("Grant access", () => { }, icon: "\uE72E");
+        grantButton.ToolTip = "Approve administrator rights once for this session so blocking controls apply without more prompts";
+        var adminGrid = new Grid();
+        adminGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        adminGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        adminGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        adminGrid.Children.Add(adminDot);
+        adminGrid.Children.Add(adminText);
+        Grid.SetColumn(adminText, 1);
+        Grid.SetColumn(grantButton, 2);
+        adminGrid.Children.Add(grantButton);
+        var adminPanel = new Border
+        {
+            Background = Theme.Surface2, Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 8, 0, 0),
+            Child = adminGrid,
+        }.Radius("Theme.RadiusCard");
+
+        // ---- Filter + global blocking toolbar ------------------------------
         var filterIcon = UI.Icon("\uE721", 12, Theme.Muted);
         filterIcon.Margin = new Thickness(0, 0, 6, 0);
         var filterBox = new TextBox
         {
-            Width = 280,
-            Height = 30,
-            FontSize = 12.5,
-            FontFamily = Theme.Font,
-            Padding = new Thickness(8, 2, 8, 2),
-            VerticalContentAlignment = VerticalAlignment.Center,
+            Width = 260, Height = 32, FontSize = 12.5, FontFamily = Theme.Font,
+            Padding = new Thickness(8, 2, 8, 2), VerticalContentAlignment = VerticalAlignment.Center,
+            ToolTip = "Filter by program, path, PID, address, port, or state",
         };
         filterBox.SetResourceReference(TextBox.BackgroundProperty, "Theme.Field");
         filterBox.SetResourceReference(TextBox.ForegroundProperty, "Theme.Ink");
         filterBox.SetResourceReference(TextBox.BorderBrushProperty, "Theme.LineStrong");
-        var filterHint = UI.Caption("Filter by program, PID, address, or port").Pad(0, 0);
-        filterHint.Margin = new Thickness(8, 0, 0, 0);
-        var filterRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
-        filterRow.Children.Add(filterIcon);
-        filterRow.Children.Add(filterBox);
-        filterRow.Children.Add(filterHint);
+        var filterGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        filterGroup.Children.Add(filterIcon);
+        filterGroup.Children.Add(filterBox);
 
+        var blockingChipText = UI.Text("No blocked apps", 11.5, FontWeights.SemiBold, Theme.Muted);
+        var blockingChip = new Border
+        {
+            Background = Theme.ButtonFill, Padding = new Thickness(9, 4, 9, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = blockingChipText,
+        }.Radius("Theme.RadiusSmall");
+
+        Action<bool>? onBlockingToggle = null;
+        var blockingToggle = UI.Switch("Blocking", false, active => onBlockingToggle?.Invoke(active));
+        blockingToggle.Margin = new Thickness(10, 0, 0, 0);
+        var blockAllButton = UI.DangerButton("Block all connections", () => { }, icon: "\uE72E");
+        blockAllButton.ToolTip = "Block every network connection on this computer without exception";
+        blockAllButton.Margin = new Thickness(10, 0, 0, 0);
+        var actionButtons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        actionButtons.Children.Add(blockingChip);
+        actionButtons.Children.Add(blockingToggle);
+        actionButtons.Children.Add(blockAllButton);
+
+        var toolbar = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        toolbar.Children.Add(filterGroup);
+        Grid.SetColumn(actionButtons, 2);
+        toolbar.Children.Add(actionButtons);
+
+        // ---- Block-all warning banner --------------------------------------
+        var bannerText = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 12, 0) };
+        bannerText.Children.Add(UI.Text("All network connections are blocked", 13, FontWeights.SemiBold, Theme.Danger));
+        bannerText.Children.Add(UI.Caption("Every program is blocked by Windows Firewall, including system services. Per-program switches are locked until you press Allow all connections."));
+        var allowAllButton = UI.Button("Allow all connections", () => { }, primary: true, icon: "\uE785");
+        var bannerGrid = new Grid();
+        bannerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bannerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bannerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bannerGrid.Children.Add(UI.Icon("\uE72E", 18, Theme.Danger));
+        Grid.SetColumn(bannerText, 1);
+        bannerGrid.Children.Add(bannerText);
+        Grid.SetColumn(allowAllButton, 2);
+        bannerGrid.Children.Add(allowAllButton);
+        var blockAllBanner = new Border
+        {
+            Background = Theme.DangerSoft, Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 10, 0, 0),
+            Visibility = Visibility.Collapsed, Child = bannerGrid,
+        }.Radius("Theme.RadiusCard");
+
+        // ---- Status line ----------------------------------------------------
         var status = new TextBlock
         {
-            FontSize = 12,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 8, 0, 0),
+            FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0),
             Visibility = Visibility.Collapsed,
         };
         status.SetResourceReference(TextBlock.FontFamilyProperty, "Theme.Font");
+
+        // ---- List header ----------------------------------------------------
+        var listHeader = new Grid { Margin = new Thickness(12, 12, 12, 6) };
+        listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
+        listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
+        listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
+        listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(FirewallColumnWidth) });
+        var programHeader = UI.Text("PROGRAM", 10.5, FontWeights.SemiBold, Theme.Muted);
+        programHeader.Margin = new Thickness(10, 0, 0, 0);
+        var connectionHeader = UI.Text("CONNECTIONS", 10.5, FontWeights.SemiBold, Theme.Muted);
+        connectionHeader.Margin = new Thickness(10, 0, 0, 0);
+        var firewallHeader = UI.Text("FIREWALL", 10.5, FontWeights.SemiBold, Theme.Muted);
+        firewallHeader.HorizontalAlignment = HorizontalAlignment.Center;
+        Grid.SetColumn(programHeader, 1);
+        Grid.SetColumn(connectionHeader, 2);
+        Grid.SetColumn(firewallHeader, 3);
+        listHeader.Children.Add(programHeader);
+        listHeader.Children.Add(connectionHeader);
+        listHeader.Children.Add(firewallHeader);
 
         var listPanel = new StackPanel();
         var scroll = new ScrollViewer
         {
             MaxHeight = 420,
-            Margin = new Thickness(0, 10, 0, 0),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             CanContentScroll = false,
@@ -95,10 +186,15 @@ public static class NetworkProgramsWindow
         var root = new StackPanel();
         root.Children.Add(summaryRow);
         root.Children.Add(intro);
-        root.Children.Add(filterRow);
+        root.Children.Add(adminPanel);
+        root.Children.Add(toolbar);
+        root.Children.Add(blockAllBanner);
         root.Children.Add(status);
+        root.Children.Add(listHeader);
         root.Children.Add(scroll);
         window.Body = root;
+
+        bool AdminReady() => FirewallClient.Connected;
 
         void SetStatus(string message, Brush? color = null)
         {
@@ -106,6 +202,55 @@ public static class NetworkProgramsWindow
             status.Text = message;
             status.Foreground = color ?? Theme.Muted;
             status.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        void UpdateChrome()
+        {
+            if (closed) return;
+            var connections = all.Sum(p => p.Connections.Count);
+            var blockedCount = all.Count(p => p.CanBlock && blocked.Contains(p.Path));
+            summary.Text = $"{all.Count} program{(all.Count == 1 ? "" : "s")}  ·  {connections} connection{(connections == 1 ? "" : "s")}  ·  {blockedCount} blocked";
+            updated.Text = lastUpdated == DateTime.MinValue
+                ? "Scanning..."
+                : $"Updated {lastUpdated:HH:mm:ss}  ·  every 2 seconds";
+
+            var ready = AdminReady();
+            var waiting = granting || FirewallClient.WarmingUp;
+            adminDot.Background = ready ? Theme.Ok : waiting ? Theme.Muted : Theme.Danger;
+            adminText.Text = ready
+                ? "Administrator ready — firewall changes apply immediately without more prompts."
+                : waiting
+                    ? "Waiting for administrator approval..."
+                    : string.IsNullOrWhiteSpace(FirewallClient.LastError)
+                        ? "Administrator access is needed to change firewall rules."
+                        : FirewallClient.LastError;
+            adminText.Foreground = ready ? Theme.Ink : Theme.Muted;
+            grantButton.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
+            grantButton.IsEnabled = !waiting && !busy;
+
+            blockingChipText.Text = blockedCount == 0
+                ? "No blocked apps"
+                : blockingEnabled
+                    ? $"Blocking active · {blockedCount}"
+                    : $"Blocking paused · {blockedCount}";
+            blockingChip.Background = blockedCount > 0 && blockingEnabled ? Theme.DangerSoft : Theme.ButtonFill;
+            blockingChipText.Foreground = blockedCount > 0 && blockingEnabled ? Theme.Danger : Theme.Muted;
+            blockingChip.Visibility = blockedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            blockingToggle.IsChecked = blockingEnabled;
+            blockingToggle.IsEnabled = blockedCount > 0 && !busy && !allBlocked;
+            blockingToggle.ToolTip = allBlocked
+                ? "Allow all connections first to change per-program blocking"
+                : blockedCount == 0
+                    ? "Block at least one program to use this switch"
+                    : blockingEnabled
+                        ? "Turn off to pause every blocked program without deleting its rules"
+                        : "Turn on to enforce every blocked program's rules again";
+
+            blockAllButton.Visibility = allBlocked ? Visibility.Collapsed : Visibility.Visible;
+            blockAllButton.IsEnabled = !busy && !waiting;
+            blockAllBanner.Visibility = allBlocked ? Visibility.Visible : Visibility.Collapsed;
+            allowAllButton.IsEnabled = !busy;
         }
 
         string DescribeCounts(NetworkProgramInfo program)
@@ -140,7 +285,7 @@ public static class NetworkProgramsWindow
                         : connection.RemoteDisplay;
                 if (!items.Contains(item, StringComparer.OrdinalIgnoreCase)) items.Add(item);
             }
-            const int limit = 4;
+            const int limit = 3;
             var text = string.Join("  ·  ", items.Take(limit));
             if (items.Count > limit) text += $"  +{items.Count - limit} more";
             return text;
@@ -168,29 +313,49 @@ public static class NetworkProgramsWindow
         Border BuildRow(NetworkProgramInfo program)
         {
             var isBlocked = program.CanBlock && blocked.Contains(program.Path);
+            var activeBlock = isBlocked && blockingEnabled;
+            var iconSource = ProgramIcon.Get(program.Path, 40);
+            FrameworkElement tileChild;
+            if (iconSource is not null)
+            {
+                var image = new Image
+                {
+                    Source = iconSource, Width = 28, Height = 28, Stretch = Stretch.Uniform,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                };
+                RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+                tileChild = image;
+            }
+            else
+            {
+                var glyph = UI.Icon(isBlocked ? "\uE72E" : "\uE774", 16, activeBlock ? Theme.Danger : Theme.Accent);
+                glyph.HorizontalAlignment = HorizontalAlignment.Center;
+                glyph.VerticalAlignment = VerticalAlignment.Center;
+                tileChild = glyph;
+            }
             var tile = new Border
             {
-                Width = 34,
-                Height = 34,
-                Background = isBlocked ? Theme.DangerSoft : Theme.AccentSoft,
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = UI.Icon(isBlocked ? "\uE72E" : "\uE774", 15, isBlocked ? Theme.Danger : Theme.Accent),
+                Width = 38, Height = 38, Background = activeBlock ? Theme.Surface : Theme.Field,
+                VerticalAlignment = VerticalAlignment.Center, Child = tileChild,
             }.Radius("Theme.RadiusMedium");
-            ((FrameworkElement)tile.Child).HorizontalAlignment = HorizontalAlignment.Center;
-            ((FrameworkElement)tile.Child).VerticalAlignment = VerticalAlignment.Center;
 
-            var nameRow = new StackPanel { Orientation = Orientation.Horizontal };
-            nameRow.Children.Add(UI.Text(program.Name, 13.5, FontWeights.SemiBold, Theme.Ink));
+            var nameRow = new Grid();
+            nameRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            nameRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var nameText = UI.Text(program.Name, 13.5, FontWeights.SemiBold, Theme.Ink);
+            nameText.TextTrimming = TextTrimming.CharacterEllipsis;
+            nameRow.Children.Add(nameText);
             if (isBlocked)
             {
                 var badge = new Border
                 {
-                    Background = Theme.DangerSoft,
+                    Background = activeBlock ? Theme.DangerSoft : Theme.ButtonFill,
                     Padding = new Thickness(7, 1, 7, 1),
                     Margin = new Thickness(8, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Child = UI.Text("Blocked", 10.5, FontWeights.SemiBold, Theme.Danger),
+                    Child = UI.Text(activeBlock ? "Blocked" : "Paused", 10.5, FontWeights.SemiBold, activeBlock ? Theme.Danger : Theme.Muted),
                 }.Radius("Theme.RadiusSmall");
+                Grid.SetColumn(badge, 1);
                 nameRow.Children.Add(badge);
             }
 
@@ -201,51 +366,53 @@ public static class NetworkProgramsWindow
             pathText.ToolTip = string.IsNullOrWhiteSpace(program.Path) ? null : program.Path;
             pathText.Margin = new Thickness(0, 2, 0, 0);
 
-            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 12, 0) };
+            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 10, 0) };
             info.Children.Add(nameRow);
             info.Children.Add(pathText);
 
-            var counts = UI.Text(DescribeCounts(program), 11.5, color: Theme.Muted);
-            counts.Margin = new Thickness(0, 5, 0, 0);
-            counts.TextTrimming = TextTrimming.CharacterEllipsis;
-            info.Children.Add(counts);
-
+            var activity = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 10, 0) };
+            activity.Children.Add(UI.Text(DescribeCounts(program), 11.5, color: Theme.Muted));
             var endpoints = DescribeEndpoints(program);
             if (!string.IsNullOrEmpty(endpoints))
             {
                 var endpointText = UI.Text(endpoints, 11.5, FontWeights.Medium, Theme.Ink);
                 endpointText.TextTrimming = TextTrimming.CharacterEllipsis;
-                endpointText.Margin = new Thickness(0, 2, 0, 0);
+                endpointText.Margin = new Thickness(0, 3, 0, 0);
                 endpointText.ToolTip = EndpointTooltip(program);
-                info.Children.Add(endpointText);
+                activity.Children.Add(endpointText);
             }
             else if (isBlocked)
             {
-                var none = UI.Caption("No live endpoints now; the Windows Firewall block stays in place.");
+                var none = UI.Caption(activeBlock
+                    ? "No live endpoints now; the Windows Firewall block stays in place."
+                    : "No live endpoints now; block rules are paused.");
                 none.Margin = new Thickness(0, 2, 0, 0);
-                info.Children.Add(none);
+                activity.Children.Add(none);
             }
 
             var action = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             if (program.CanBlock)
             {
                 var button = isBlocked
-                    ? UI.Button("Unblock", () => { _ = ToggleAsync(program); })
+                    ? UI.Button("Unblock", () => { _ = ToggleAsync(program); }, icon: "\uE785")
                     : UI.Button("Block Internet", () => { _ = ToggleAsync(program); }, icon: "\uE72E");
-                button.MinWidth = 118;
-                button.HorizontalAlignment = HorizontalAlignment.Right;
-                button.IsEnabled = !busy;
-                button.ToolTip = isBlocked
-                    ? "Remove Adawat's outbound block rule for this executable"
-                    : "Add a Windows Firewall outbound block rule for this executable (asks for administrator approval)";
+                button.MinWidth = 126;
+                button.HorizontalAlignment = HorizontalAlignment.Center;
+                button.IsEnabled = !busy && !allBlocked;
+                button.ToolTip = allBlocked
+                    ? "Allow all connections first to change per-program blocking"
+                    : isBlocked
+                        ? "Remove Adawat's block rules for this executable"
+                        : "Add Windows Firewall outbound and inbound block rules for this executable";
                 action.Children.Add(button);
-                if (isBlocked)
-                {
-                    var note = UI.Caption("Firewall rule active");
-                    note.HorizontalAlignment = HorizontalAlignment.Center;
-                    note.Margin = new Thickness(0, 4, 0, 0);
-                    action.Children.Add(note);
-                }
+                var note = UI.Caption(isBlocked
+                    ? activeBlock ? "Rules active" : "Rules paused"
+                    : allBlocked
+                        ? "Blocked by Block all"
+                        : program.HasActiveConnection ? "Active connection" : "Allowed");
+                note.HorizontalAlignment = HorizontalAlignment.Center;
+                note.Margin = new Thickness(0, 3, 0, 0);
+                action.Children.Add(note);
             }
             else
             {
@@ -256,36 +423,29 @@ public static class NetworkProgramsWindow
             }
 
             var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(FirewallColumnWidth) });
             grid.Children.Add(tile);
             Grid.SetColumn(info, 1);
             grid.Children.Add(info);
-            Grid.SetColumn(action, 2);
+            Grid.SetColumn(activity, 2);
+            grid.Children.Add(activity);
+            Grid.SetColumn(action, 3);
             grid.Children.Add(action);
 
             return new Border
             {
-                Background = Theme.Surface2,
+                Background = activeBlock ? Theme.DangerSoft : Theme.Surface2,
                 Padding = new Thickness(12, 10, 12, 10),
-                Margin = new Thickness(0, 0, 0, 8),
+                Margin = new Thickness(0, 0, 0, 6),
                 Child = grid,
             }.Radius("Theme.RadiusCard");
         }
 
-        void UpdateSummary()
-        {
-            var connections = all.Sum(p => p.Connections.Count);
-            var blockedCount = all.Count(p => p.CanBlock && blocked.Contains(p.Path));
-            summary.Text = $"{all.Count} program{(all.Count == 1 ? "" : "s")}  ·  {connections} connection{(connections == 1 ? "" : "s")}  ·  {blockedCount} blocked";
-            updated.Text = lastUpdated == DateTime.MinValue
-                ? "Scanning..."
-                : $"Updated {lastUpdated:HH:mm:ss}  ·  refreshes every 2 seconds";
-        }
-
         string Signature() =>
-            $"{filter}\n{busy}\n" +
+            $"{filter}\n{busy}\n{granting}\n{blockingEnabled}\n{allBlocked}\n{readable}\n" +
             string.Join("\n", all.Select(p => $"{p.Path}|{p.Name}|{string.Join(",", p.ProcessIds)}|" +
                 string.Join(";", p.Connections.Select(c => $"{c.Protocol},{c.LocalAddress},{c.LocalPort},{c.RemoteAddress},{c.RemotePort},{c.State},{c.ProcessId}")))) +
             "\n" + string.Join("\n", blocked.OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
@@ -302,7 +462,8 @@ public static class NetworkProgramsWindow
             var query = filter.Trim();
             var visible = all
                 .Where(p => query.Length == 0 || Matches(p, query))
-                .OrderByDescending(p => p.EstablishedCount > 0)
+                .OrderByDescending(p => p.HasActiveConnection)
+                .ThenByDescending(p => p.CanBlock && blocked.Contains(p.Path))
                 .ThenByDescending(p => p.Connections.Count)
                 .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
@@ -321,28 +482,52 @@ public static class NetworkProgramsWindow
             }
         }
 
+        void ApplyState(FirewallResponse result)
+        {
+            stateVersion++;
+            blocked = new HashSet<string>(result.BlockedPaths, StringComparer.OrdinalIgnoreCase);
+            blockingEnabled = result.BlockingEnabled;
+            allBlocked = result.AllBlocked;
+            all = all
+                .Where(p => p.Connections.Count > 0 || (p.CanBlock && blocked.Contains(p.Path)))
+                .ToList();
+            all = NetworkProgramScanner.MergeBlocked(all, blocked).ToList();
+        }
+
         async Task LoadAsync(bool manual)
         {
             if (scanning || closed) return;
             scanning = true;
+            var version = stateVersion;
             if (manual && !busy) SetStatus("Refreshing network programs...", null);
             try
             {
                 var snapshot = await Task.Run(() =>
                 {
                     var programs = NetworkProgramScanner.Snapshot();
-                    var readable = FirewallManager.TryGetBlockedPaths(out var paths);
-                    return (programs, readable, paths);
+                    var state = FirewallManager.ReadState();
+                    return (programs, state);
                 });
                 if (closed) return;
-                if (snapshot.readable) blocked = new HashSet<string>(snapshot.paths, StringComparer.OrdinalIgnoreCase);
+                var stateApplied = version == stateVersion;
+                if (stateApplied)
+                {
+                    readable = snapshot.state.Readable;
+                    if (readable)
+                    {
+                        blocked = new HashSet<string>(snapshot.state.BlockedPaths, StringComparer.OrdinalIgnoreCase);
+                        blockingEnabled = snapshot.state.BlockingEnabled;
+                        allBlocked = snapshot.state.AllBlocked;
+                    }
+                }
                 all = NetworkProgramScanner.MergeBlocked(snapshot.programs, blocked).ToList();
                 lastUpdated = DateTime.Now;
-                if (manual && !busy) SetStatus("", null);
-                if (!snapshot.readable && !busy)
+                if (stateApplied && !snapshot.state.Readable && !busy)
                     SetStatus("Could not read current Windows Firewall rules; block state may be incomplete.", Theme.Danger);
+                else if (stateApplied && manual && readable && !busy)
+                    SetStatus("", null);
 
-                UpdateSummary();
+                UpdateChrome();
                 Rebuild();
             }
             catch (Exception e)
@@ -352,9 +537,116 @@ public static class NetworkProgramsWindow
             finally { scanning = false; }
         }
 
+        async Task GrantAsync()
+        {
+            if (granting || closed) return;
+            if (FirewallClient.Connected)
+            {
+                UpdateChrome();
+                return;
+            }
+            granting = true;
+            SetStatus("Waiting for administrator approval...", null);
+            UpdateChrome();
+            var ok = false;
+            var failure = "";
+            try
+            {
+                ok = await FirewallClient.WarmUpAsync(interactive: true);
+            }
+            catch (Exception e)
+            {
+                failure = e.Message;
+            }
+            if (closed) return;
+            granting = false;
+            if (ok)
+                SetStatus("Administrator helper connected. Firewall changes are ready.", Theme.Ok);
+            else
+                SetStatus(
+                    !string.IsNullOrWhiteSpace(failure)
+                        ? failure
+                        : string.IsNullOrWhiteSpace(FirewallClient.LastError)
+                            ? "Administrator access was not granted."
+                            : FirewallClient.LastError,
+                    Theme.Danger);
+            UpdateChrome();
+            Rebuild(force: true);
+        }
+
+        async Task ApplyGlobalAsync(string action)
+        {
+            if (busy || closed) return;
+            if (!AdminReady())
+            {
+                var waiting = granting || FirewallClient.WarmingUp;
+                SetStatus(waiting
+                    ? "Waiting for administrator approval..."
+                    : "Administrator access is needed. Press Grant access above.",
+                    waiting ? Theme.Muted : Theme.Danger);
+                UpdateChrome();
+                return;
+            }
+            busy = true;
+            var pending = action switch
+            {
+                "pause" => "Pausing blocking for blocked programs...",
+                "resume" => "Resuming blocking for blocked programs...",
+                "block-all" => "Blocking all network connections...",
+                "unblock-all" => "Allowing all network connections again...",
+                _ => "Updating Windows Firewall rules...",
+            };
+            SetStatus(pending, null);
+            UpdateChrome();
+            Rebuild(force: true);
+
+            FirewallResponse result;
+            try
+            {
+                result = await FirewallClient.ApplyAsync(new FirewallRequest { Action = action });
+            }
+            catch (Exception e)
+            {
+                result = new FirewallResponse { Success = false, Message = e.Message };
+            }
+            if (closed) return;
+
+            busy = false;
+            if (result.Success) ApplyState(result);
+            SetStatus(result.Message, result.Success ? Theme.Ok : Theme.Danger);
+            UpdateChrome();
+            Rebuild(force: true);
+            if (result.Success) _ = LoadAsync(false);
+        }
+
+        async Task ConfirmBlockAllAsync()
+        {
+            if (busy || closed) return;
+            if (!AdminReady())
+            {
+                var waiting = granting || FirewallClient.WarmingUp;
+                SetStatus(waiting
+                    ? "Waiting for administrator approval..."
+                    : "Administrator access is needed. Press Grant access above.",
+                    waiting ? Theme.Muted : Theme.Danger);
+                return;
+            }
+            var confirmed = ConfirmDialog.Ask(
+                window,
+                "Block all network connections?",
+                "Block every network connection on this computer without exception?\n\nAdawat adds global Windows Firewall block rules in both directions. Every program, browser, game, update and background service loses network access, and existing IPv4 TCP connections are reset.\n\nYou can undo this at any time with Allow all connections.",
+                "Block all");
+            if (confirmed && !closed) await ApplyGlobalAsync("block-all");
+        }
+
         async Task ToggleAsync(NetworkProgramInfo program)
         {
             if (busy || closed || !program.CanBlock) return;
+            if (allBlocked)
+            {
+                SetStatus("Allow all connections first to change per-program blocking.", Theme.Danger);
+                return;
+            }
             var isBlocked = blocked.Contains(program.Path);
             if (!isBlocked)
             {
@@ -364,18 +656,28 @@ public static class NetworkProgramsWindow
                 var confirmed = ConfirmDialog.Ask(
                     window,
                     "Block internet access?",
-                    $"Block outbound internet connections for {program.Name}?\n\n{program.Path}\n\nAdawat adds a Windows Firewall outbound block rule for this executable across all network profiles. Every running instance of this program loses internet access.{warning}\n\nAdministrator approval is required.",
+                    $"Block internet access for {program.Name}?\n\n{program.Path}\n\nAdawat adds Windows Firewall outbound and inbound block rules for this executable across all network profiles and resets its existing IPv4 TCP connections. Every running instance of this program loses network access.{warning}",
                     "Block");
                 if (!confirmed || closed) return;
+            }
+            if (!AdminReady())
+            {
+                var waiting = granting || FirewallClient.WarmingUp;
+                SetStatus(waiting
+                    ? "Waiting for administrator approval..."
+                    : "Administrator access is needed. Press Grant access above.",
+                    waiting ? Theme.Muted : Theme.Danger);
+                return;
             }
 
             busy = true;
             SetStatus(
                 isBlocked
-                    ? $"Removing the firewall rule for {program.Name}..."
-                    : $"Waiting for administrator approval to block {program.Name}...",
+                    ? $"Unblocking {program.Name}..."
+                    : $"Blocking {program.Name}...",
                 null);
-            Rebuild();
+            UpdateChrome();
+            Rebuild(force: true);
 
             FirewallResponse result;
             try
@@ -394,15 +696,9 @@ public static class NetworkProgramsWindow
 
             busy = false;
             if (result.Success)
-            {
-                blocked = new HashSet<string>(result.BlockedPaths, StringComparer.OrdinalIgnoreCase);
-                if (result.Blocked) blocked.Add(program.Path); else blocked.Remove(program.Path);
-                // Keep a newly blocked program visible even if it has no live socket anymore.
-                if (!all.Any(p => p.CanBlock && string.Equals(p.Path, program.Path, StringComparison.OrdinalIgnoreCase)))
-                    all = NetworkProgramScanner.MergeBlocked(all, [program.Path]).ToList();
-            }
+                ApplyState(result);
             SetStatus(result.Message, result.Success ? Theme.Ok : Theme.Danger);
-            UpdateSummary();
+            UpdateChrome();
             Rebuild(force: true);
             if (result.Success) _ = LoadAsync(false);
         }
@@ -414,8 +710,17 @@ public static class NetworkProgramsWindow
             Rebuild();
         };
 
-        window.Leading(UI.Button("Refresh", () => { _ = LoadAsync(true); }));
+        window.Leading(UI.Button("Refresh", () => { _ = LoadAsync(true); }, icon: "\uE72C"));
         window.Trailing(UI.Button("Close", window.CloseOnce, primary: true));
+
+        // Wire handlers only after every captured control exists, then start the live refresh.
+        onBlockingToggle = active =>
+        {
+            if (!busy && !closed) _ = ApplyGlobalAsync(active ? "resume" : "pause");
+        };
+        grantButton.Click += (_, _) => { _ = GrantAsync(); };
+        blockAllButton.Click += (_, _) => { _ = ConfirmBlockAllAsync(); };
+        allowAllButton.Click += (_, _) => { _ = ApplyGlobalAsync("unblock-all"); };
 
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         timer.Tick += (_, _) => { _ = LoadAsync(false); };
@@ -426,7 +731,7 @@ public static class NetworkProgramsWindow
             timer.Stop();
         };
 
-        UpdateSummary();
+        UpdateChrome();
         _ = LoadAsync(false);
         return window;
     }

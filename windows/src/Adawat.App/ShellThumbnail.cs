@@ -41,4 +41,23 @@ public static class ShellThumbnail
         }
         catch (Exception e) when (e is COMException or ArgumentException or FileNotFoundException) { return null; }
     }
+
+    /// <summary>The file's association or embedded icon only, without a document thumbnail.</summary>
+    public static ImageSource? ForIcon(string path, int pixels = 40)
+    {
+        try
+        {
+            SHCreateItemFromParsingName(path, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out var factory);
+            // SIIGBF_ICONONLY = 0x4, SIIGBF_BIGGERSIZEOK = 0x1.
+            if (factory.GetImage(new SIZE { Cx = pixels, Cy = pixels }, 0x5, out var bitmap) != 0) return null;
+            try
+            {
+                var source = Imaging.CreateBitmapSourceFromHBitmap(bitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                source.Freeze();
+                return source;
+            }
+            finally { DeleteObject(bitmap); }
+        }
+        catch (Exception e) when (e is COMException or ArgumentException or FileNotFoundException) { return null; }
+    }
 }

@@ -1,43 +1,161 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO.Pipes;
+using System.Security.Principal;
+using System.Text;
 using System.Text.Json;
 using Adawat.Core.Firewall;
 
 namespace Adawat.App;
 
 /// <summary>
-/// Sends one firewall change to a short-lived elevated copy of Adawat (<c>--firewall-helper</c>).
-/// The UI stays unelevated; Windows shows its normal administrator prompt. Requests and
-/// responses travel through private temp files that are deleted when the call finishes.
+/// The unelevated side of the firewall helper. One elevated copy of Adawat is started at most
+/// once per session; it stays alive on a private named pipe, so the UI never asks for UAC again
+/// when the user blocks, unblocks, pauses or blocks all connections. Requests are serialized and
+/// every answer is a single JSON line.
 /// </summary>
 internal static class FirewallClient
 {
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(120);
+    private static readonly SemaphoreSlim Gate = new(1, 1);
 
-    public static async Task<FirewallResponse> ApplyAsync(FirewallRequest request)
+    private static NamedPipeClientStream? _pipe;
+    private static StreamReader? _reader;
+    private static StreamWriter? _writer;
+    private static string? _pipeName;
+    private static volatile bool _connected;
+    private static volatile bool _warmingUp;
+    private static volatile string _lastError = "";
+    private static volatile bool _warmUpTried;
+
+    /// <summary>True when firewall changes can run now, either directly or through the helper.</summary>
+    public static bool Connected => FirewallManager.IsElevated() || IsPipeAlive();
+
+    /// <summary>True while the app is waiting for the startup or Grant access UAC prompt.</summary>
+    public static bool WarmingUp => _warmingUp;
+
+    /// <summary>True when Adawat itself is running with administrator rights.</summary>
+    public static bool Elevated => FirewallManager.IsElevated();
+
+    public static string LastError => _lastError;
+
+    public static bool WarmUpTried => _warmUpTried;
+
+    /// <summary>
+    /// Connects to an existing helper or starts the elevated helper. Called once from app startup
+    /// and from the explicit "Grant access" button when the user cancelled the first prompt.
+    /// </summary>
+    public static async Task<bool> WarmUpAsync(bool interactive)
     {
-        var folder = Path.Combine(Path.GetTempPath(), $"adawat-fw-{Guid.NewGuid():N}");
-        var requestFile = Path.Combine(folder, "request.json");
-        var responseFile = Path.Combine(folder, "response.json");
+        if (FirewallManager.IsElevated()) return true;
+        await Gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            Directory.CreateDirectory(folder);
-            File.WriteAllText(requestFile, JsonSerializer.Serialize(request, FirewallManager.Json), new System.Text.UTF8Encoding(false));
+            return await EnsureConnectedAsync(interactive).ConfigureAwait(false);
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
 
-            string file, arguments;
+    /// <summary>Sends one firewall request; never starts UAC by itself.</summary>
+    public static async Task<FirewallResponse> ApplyAsync(FirewallRequest request)
+    {
+        if (FirewallManager.IsElevated())
+            return await Task.Run(() => FirewallManager.Execute(request)).ConfigureAwait(false);
+
+        await Gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (!await EnsureConnectedAsync(interactive: false).ConfigureAwait(false))
+                return Failure(
+                    string.IsNullOrWhiteSpace(_lastError)
+                        ? "Administrator access is not available. Press Grant access to approve it once."
+                        : _lastError,
+                    needsElevation: true);
+
             try
             {
-                (file, arguments) = HelperCommand(requestFile, responseFile);
+                await _writer!.WriteLineAsync(JsonSerializer.Serialize(request, FirewallManager.LineJson)).ConfigureAwait(false);
+                await _writer.FlushAsync().ConfigureAwait(false);
+
+                using var timeout = new CancellationTokenSource(RequestTimeout);
+                var line = await _reader!.ReadLineAsync(timeout.Token).ConfigureAwait(false);
+                if (line is null)
+                {
+                    Disconnect();
+                    return Failure("The firewall helper closed the connection. Press Grant access to reconnect.", needsElevation: true);
+                }
+                return JsonSerializer.Deserialize<FirewallResponse>(line, FirewallManager.LineJson)
+                       ?? Failure("The firewall helper returned an empty answer.");
+            }
+            catch (OperationCanceledException)
+            {
+                Disconnect();
+                return Failure("The firewall helper did not answer in time. Press Grant access to reconnect.", needsElevation: true);
             }
             catch (Exception e)
             {
-                return Failure($"Could not prepare the firewall helper: {e.Message}");
+                Disconnect();
+                return Failure($"The firewall helper failed: {e.Message}", needsElevation: true);
             }
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
 
-            Process? process;
+    /// <summary>Stops the elevated helper when Adawat exits.</summary>
+    public static void Shutdown()
+    {
+        var acquired = false;
+        try
+        {
+            acquired = Gate.Wait(TimeSpan.FromSeconds(2));
+            if (_connected && _writer is not null)
+            {
+                _writer.WriteLine("{\"Action\":\"shutdown\"}");
+                _writer.Flush();
+                try { _pipe?.WaitForPipeDrain(); } catch (Exception) { }
+            }
+        }
+        catch (Exception) { }
+        finally
+        {
+            Disconnect();
+            if (acquired) Gate.Release();
+        }
+    }
+
+    private static async Task<bool> EnsureConnectedAsync(bool interactive)
+    {
+        if (IsPipeAlive()) return true;
+        Disconnect();
+        if (_pipeName is not null && await TryConnectAsync(_pipeName).ConfigureAwait(false)) return true;
+        Disconnect();
+        _warmUpTried = true;
+
+        if (!interactive)
+        {
+            if (string.IsNullOrWhiteSpace(_lastError))
+                _lastError = "Administrator access has not been granted. Press Grant access to approve it once.";
+            return false;
+        }
+
+        _warmingUp = true;
+        try
+        {
+            _lastError = "";
+            Process? helper = null;
+            var pipeName = NewPipeName();
+            _pipeName = pipeName;
             try
             {
-                process = Process.Start(new ProcessStartInfo
+                var (file, arguments) = HelperCommand(pipeName);
+                helper = Process.Start(new ProcessStartInfo
                 {
                     FileName = file,
                     Arguments = arguments,
@@ -48,65 +166,106 @@ internal static class FirewallClient
             }
             catch (Win32Exception e) when (e.NativeErrorCode == 1223)
             {
-                return Failure("Administrator approval was cancelled.");
-            }
-            catch (Win32Exception e)
-            {
-                return Failure($"Could not start the elevated firewall helper: {e.Message}");
+                _pipeName = null;
+                _lastError = "Administrator approval was cancelled.";
+                return false;
             }
             catch (Exception e)
             {
-                return Failure($"Could not start the elevated firewall helper: {e.Message}");
+                _pipeName = null;
+                _lastError = $"Could not start the elevated firewall helper: {e.Message}";
+                return false;
             }
-            if (process == null) return Failure("The elevated firewall helper did not start.");
 
-            using (process)
+            try
             {
-                using var timeout = new CancellationTokenSource(Timeout);
-                try
+                var deadline = DateTime.UtcNow + StartTimeout;
+                while (DateTime.UtcNow < deadline)
                 {
-                    await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+                    if (await TryConnectAsync(pipeName).ConfigureAwait(false)) return true;
+                    if (helper is { HasExited: true })
+                    {
+                        _pipeName = null;
+                        _lastError = $"The elevated firewall helper exited before connecting (code {helper.ExitCode}).";
+                        return false;
+                    }
+                    await Task.Delay(250).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException)
-                {
-                    return Failure("The firewall helper did not answer in time. Check Windows Firewall for an Adawat rule.");
-                }
-                catch (Exception e)
-                {
-                    return Failure($"Waiting for the firewall helper failed: {e.Message}");
-                }
-
-                if (!File.Exists(responseFile))
-                {
-                    return Failure(process.ExitCode == 0
-                        ? "The firewall helper finished without an answer."
-                        : $"The firewall helper stopped before answering (code {process.ExitCode}).");
-                }
-
-                try
-                {
-                    return JsonSerializer.Deserialize<FirewallResponse>(File.ReadAllText(responseFile), FirewallManager.Json)
-                           ?? Failure("The firewall helper returned an empty answer.");
-                }
-                catch (Exception e)
-                {
-                    return Failure($"Could not read the firewall helper's answer: {e.Message}");
-                }
+                _pipeName = null;
+                _lastError = "The elevated firewall helper did not connect in time.";
+                return false;
+            }
+            finally
+            {
+                helper?.Dispose();
             }
         }
         finally
         {
-            try { Directory.Delete(folder, recursive: true); } catch { }
+            _warmingUp = false;
         }
     }
 
-    private static (string File, string Arguments) HelperCommand(string requestFile, string responseFile)
+    private static string NewPipeName() =>
+        "Adawat.Firewall.v1." + UserSuffix() + "." + Guid.NewGuid().ToString("N");
+
+    private static bool IsPipeAlive()
+    {
+        try
+        {
+            return _connected && _pipe is { IsConnected: true };
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<bool> TryConnectAsync(string pipeName)
+    {
+        NamedPipeClientStream? pipe = null;
+        try
+        {
+            pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            await pipe.ConnectAsync(250).ConfigureAwait(false);
+            var reader = new StreamReader(pipe, new UTF8Encoding(false), false, 4096, leaveOpen: true);
+            var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, leaveOpen: true)
+            {
+                AutoFlush = true,
+                NewLine = "\n",
+            };
+            _pipe = pipe;
+            _reader = reader;
+            _writer = writer;
+            _connected = true;
+            _lastError = "";
+            return true;
+        }
+        catch (Exception)
+        {
+            try { pipe?.Dispose(); } catch { }
+            return false;
+        }
+    }
+
+    private static void Disconnect()
+    {
+        _connected = false;
+        try { _reader?.Dispose(); } catch { }
+        try { _writer?.Dispose(); } catch { }
+        try { _pipe?.Dispose(); } catch { }
+        _reader = null;
+        _writer = null;
+        _pipe = null;
+    }
+
+    private static (string File, string Arguments) HelperCommand(string pipeName)
     {
         var process = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(process) || !File.Exists(process))
             process = Path.Combine(AppContext.BaseDirectory, "Adawat.exe");
 
-        var helperArgs = $"{FirewallManager.HelperArgument} {Quote(requestFile)} {Quote(responseFile)}";
+        var helperArgs = $"{FirewallManager.HelperServerArgument} {Quote(pipeName)}";
         if (string.Equals(Path.GetFileName(process), "dotnet.exe", StringComparison.OrdinalIgnoreCase))
         {
             var assembly = Path.Combine(AppContext.BaseDirectory, "Adawat.dll");
@@ -115,10 +274,25 @@ internal static class FirewallClient
         return (process, helperArgs);
     }
 
+    private static string UserSuffix()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            var sid = identity.User?.Value ?? "user";
+            return sid.Replace('-', '_');
+        }
+        catch (Exception)
+        {
+            return "user";
+        }
+    }
+
     private static string Quote(string value) =>
         value.Length > 0 && value.IndexOfAny([' ', '\t', '&', '(', ')', '^']) < 0 && !value.Contains('"')
             ? value
             : "\"" + value.Replace("\"", "\\\"") + "\"";
 
-    private static FirewallResponse Failure(string message) => new() { Success = false, Message = message };
+    private static FirewallResponse Failure(string message, bool needsElevation = false) =>
+        new() { Success = false, Message = message, NeedsElevation = needsElevation };
 }

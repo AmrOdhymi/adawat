@@ -1,7 +1,9 @@
+using System.Collections;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 
@@ -12,6 +14,17 @@ public sealed class FirewallRequest
 {
     public string Action { get; set; } = "list";
     public string Path { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+}
+
+/// <summary>One rule that Adawat owns in Windows Firewall.</summary>
+public sealed class FirewallRuleInfo
+{
+    public string Name { get; set; } = "";
+    public string Path { get; set; } = "";
+    public bool Enabled { get; set; }
+    public bool Inbound { get; set; }
+    public bool All { get; set; }
 }
 
 /// <summary>The helper's answer, including the current set of Adawat-owned firewall rules.</summary>
@@ -21,22 +34,46 @@ public sealed class FirewallResponse
     public string Message { get; set; } = "";
     public bool Blocked { get; set; }
     public List<string> BlockedPaths { get; set; } = [];
+    public List<FirewallRuleInfo> Rules { get; set; } = [];
+    public bool AllBlocked { get; set; }
+    public bool BlockingEnabled { get; set; }
+    public bool Elevated { get; set; }
+    public bool NeedsElevation { get; set; }
+}
+
+/// <summary>A read-only view of Adawat's firewall rules; readable without elevation.</summary>
+public sealed class FirewallState
+{
+    public bool Readable { get; init; }
+    public IReadOnlyList<FirewallRuleInfo> Rules { get; init; } = [];
+    public IReadOnlySet<string> BlockedPaths { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public bool BlockingEnabled { get; init; }
+    public bool AllBlocked { get; init; }
+    public bool Elevated { get; init; }
 }
 
 /// <summary>
-/// Manages Adawat-owned outbound block rules in Windows Firewall through HNetCfg.FwPolicy2.
-/// Reading rules works unelevated; adding and removing rules needs administrator approval, which
-/// is done by a short-lived elevated copy of Adawat so the main app never runs elevated.
+/// Manages Adawat-owned block rules in Windows Firewall. Per-program rules are created in both
+/// directions for one executable path, and a separate pair of rules can block every connection
+/// without exception. Reading works unelevated. Changes run in a short-lived elevated copy of
+/// Adawat, or in a persistent elevated helper so the user approves UAC only once.
 /// </summary>
 public static class FirewallManager
 {
     public const string RulePrefix = "Adawat Block - ";
+    public const string AllRulePrefix = "Adawat Block All - ";
     public const string HelperArgument = "--firewall-helper";
+    public const string HelperServerArgument = "--firewall-helper-server";
 
-    private const int DirectionOut = 1;
+    // Must match NET_FW_RULE_DIRECTION in icftypes.h (IN = 1, OUT = 2).
+    private const int DirectionIn = 1;
+    private const int DirectionOut = 2;
     private const int ActionBlock = 0;
     private const int ProfilesAll = 0x7FFFFFFF;
     private const int ProtocolAny = 256;
+
+    private static readonly string OutboundAllName = AllRulePrefix + "Outbound";
+    private static readonly string InboundAllName = AllRulePrefix + "Inbound";
 
     public static readonly JsonSerializerOptions Json = new()
     {
@@ -44,8 +81,20 @@ public static class FirewallManager
         PropertyNameCaseInsensitive = true,
     };
 
+    /// <summary>Single-line JSON for the persistent helper's newline-delimited named pipe.</summary>
+    public static readonly JsonSerializerOptions LineJson = new()
+    {
+        WriteIndented = false,
+        PropertyNameCaseInsensitive = true,
+    };
+
     /// <summary>A deterministic, Adawat-owned rule name for one executable path.</summary>
-    public static string RuleNameFor(string path)
+    public static string RuleNameFor(string path) => RuleNameFor(path, inbound: false);
+
+    /// <summary>The matching inbound rule name for one executable path.</summary>
+    public static string InboundRuleNameFor(string path) => RuleNameFor(path, inbound: true);
+
+    private static string RuleNameFor(string path, bool inbound)
     {
         var full = NormalizePath(path);
         var file = Path.GetFileName(full);
@@ -58,7 +107,7 @@ public static class FirewallManager
         var clean = safe.ToString().Trim();
         if (clean.Length == 0) clean = "program";
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(full.ToLowerInvariant())))[..12];
-        return $"{RulePrefix}{clean} {hash}";
+        return $"{RulePrefix}{clean} {hash}{(inbound ? " (in)" : "")}";
     }
 
     /// <summary>Full normalized path or an explanation that it cannot be used.</summary>
@@ -70,6 +119,34 @@ public static class FirewallManager
         return full;
     }
 
+    /// <summary>True when this process already has administrator rights.</summary>
+    public static bool IsElevated()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Reads Adawat's rules; never throws and never needs elevation.</summary>
+    public static FirewallState ReadState()
+    {
+        try
+        {
+            return ReadStateInternal();
+        }
+        catch (Exception e)
+        {
+            Trace.WriteLine($"firewall rules unreadable: {e.Message}");
+            return new FirewallState { Readable = false, Elevated = IsElevated() };
+        }
+    }
+
     /// <summary>Executes a request in this process; safe to run from the UI when already elevated.</summary>
     public static FirewallResponse Execute(FirewallRequest request)
     {
@@ -79,13 +156,18 @@ public static class FirewallManager
         }
         catch (Exception e)
         {
-            var blocked = TryReadBlockedPaths(out var paths);
+            var state = ReadState();
             return new FirewallResponse
             {
                 Success = false,
                 Message = FriendlyError(e),
-                Blocked = blocked && !string.IsNullOrEmpty(request.Path) && paths.Contains(NormalizeOrEmpty(request.Path)),
-                BlockedPaths = blocked ? paths.ToList() : [],
+                Blocked = state.Readable && !string.IsNullOrEmpty(request.Path) && state.BlockedPaths.Contains(NormalizeOrEmpty(request.Path)),
+                BlockedPaths = state.BlockedPaths.ToList(),
+                Rules = state.Rules.ToList(),
+                AllBlocked = state.AllBlocked,
+                BlockingEnabled = state.BlockingEnabled,
+                Elevated = IsElevated(),
+                NeedsElevation = !IsElevated() && IsModification(request.Action),
             };
         }
     }
@@ -108,27 +190,12 @@ public static class FirewallManager
     public static void WriteResponseFile(string responseFile, FirewallResponse response) =>
         File.WriteAllText(responseFile, JsonSerializer.Serialize(response, Json), new UTF8Encoding(false));
 
-    /// <summary>Paths of currently enabled Adawat outbound block rules; works without elevation.</summary>
+    /// <summary>Paths of Adawat per-program rules; works without elevation.</summary>
     public static bool TryGetBlockedPaths(out IReadOnlySet<string> blocked)
     {
-        var ok = TryReadBlockedPaths(out var paths);
-        blocked = paths;
-        return ok;
-    }
-
-    private static bool TryReadBlockedPaths(out HashSet<string> blocked)
-    {
-        try
-        {
-            blocked = new HashSet<string>(ReadOwnedRules().Select(r => r.Path), StringComparer.OrdinalIgnoreCase);
-            return true;
-        }
-        catch (Exception e)
-        {
-            Trace.WriteLine($"firewall rules unreadable: {e.Message}");
-            blocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            return false;
-        }
+        var state = ReadState();
+        blocked = state.BlockedPaths;
+        return state.Readable;
     }
 
     private static FirewallResponse Run(FirewallRequest request)
@@ -139,18 +206,35 @@ public static class FirewallManager
             "list" => ListResponse("Firewall rules loaded."),
             "block" => Block(request.Path),
             "unblock" => Unblock(request.Path),
+            "pause" => SetPerAppEnabled(false),
+            "resume" => SetPerAppEnabled(true),
+            "set-enabled" => SetPerAppEnabled(request.Enabled),
+            "block-all" => BlockAll(),
+            "unblock-all" => UnblockAll(),
             _ => new FirewallResponse { Success = false, Message = $"Unknown firewall action '{request.Action}'." },
         };
     }
 
     private static FirewallResponse ListResponse(string message)
     {
-        var owned = ReadOwnedRules();
+        var response = BuildResponse(message, true);
+        response.Success = true;
+        return response;
+    }
+
+    private static FirewallResponse BuildResponse(string message, bool success, string? blockedPath = null)
+    {
+        var state = ReadStateInternal();
         return new FirewallResponse
         {
-            Success = true,
+            Success = success,
             Message = message,
-            BlockedPaths = owned.Select(r => r.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            Blocked = blockedPath != null && state.BlockedPaths.Contains(blockedPath),
+            BlockedPaths = state.BlockedPaths.ToList(),
+            Rules = state.Rules.ToList(),
+            AllBlocked = state.AllBlocked,
+            BlockingEnabled = state.BlockingEnabled,
+            Elevated = state.Elevated,
         };
     }
 
@@ -161,109 +245,339 @@ public static class FirewallManager
             return Failure("Only an executable file can be blocked.");
         if (!File.Exists(path))
             return Failure($"The program file no longer exists: {path}");
+        RequireElevation();
 
-        var existing = ReadOwnedRules();
-        if (existing.Any(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase)))
-            return new FirewallResponse
-            {
-                Success = true,
-                Blocked = true,
-                Message = $"{Path.GetFileName(path)} is already blocked.",
-                BlockedPaths = existing.Select(r => r.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-            };
+        // The global pause keeps all per-program rules disabled, including one added while paused.
+        var perApp = ReadRules().Where(r => !r.All).ToList();
+        var paused = perApp.Count > 0 && perApp.All(r => !r.Enabled);
+        var enabled = !paused;
 
-        dynamic policy = CreatePolicy();
-        RemoveRulesFor(policy, path, RuleNameFor(path));
-        dynamic rule = CreateRule();
-        rule.Name = RuleNameFor(path);
-        rule.Description = "Blocks outbound internet access. Created by Adawat.";
-        rule.ApplicationName = path;
-        rule.Direction = DirectionOut;
-        rule.Action = ActionBlock;
-        rule.Enabled = true;
-        rule.Profiles = ProfilesAll;
-        rule.Protocol = ProtocolAny;
-        rule.InterfaceTypes = "All";
-        policy.Rules.Add(rule);
+        // Add missing directions and align existing ones, so an old half-created rule
+        // can never make the UI claim the program is blocked when it is not.
+        AddRule(RuleNameFor(path), path, DirectionOut, enabled);
+        AddRule(InboundRuleNameFor(path), path, DirectionIn, enabled);
+        if (enabled) CloseExistingTcp(path);
 
-        var owned = ReadOwnedRules();
-        var blocked = owned.Any(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
-        return new FirewallResponse
-        {
-            Success = blocked,
-            Blocked = blocked,
-            Message = blocked ? $"Blocked internet access for {Path.GetFileName(path)}." : "The rule was added but Windows did not report it as active.",
-            BlockedPaths = owned.Select(r => r.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-        };
+        var state = ReadStateInternal();
+        var outbound = FindRule(state.Rules, RuleNameFor(path));
+        var inbound = FindRule(state.Rules, InboundRuleNameFor(path));
+        var blocked = state.BlockedPaths.Contains(path);
+        var verified = blocked && outbound is { Enabled: var outEnabled } && inbound is { Enabled: var inEnabled } &&
+                       outEnabled == enabled && inEnabled == enabled;
+        if (!verified)
+            return BuildResponse(
+                paused
+                    ? $"Windows Firewall did not keep the paused block rules for {Path.GetFileName(path)}."
+                    : $"Windows Firewall did not activate the block rules for {Path.GetFileName(path)}.",
+                false,
+                path);
+        return BuildResponse(
+            paused
+                ? $"Block rule for {Path.GetFileName(path)} added while blocking is paused. Resume blocking to enforce it."
+                : $"Blocked internet access for {Path.GetFileName(path)}.",
+            true,
+            path);
     }
 
     private static FirewallResponse Unblock(string rawPath)
     {
         var path = NormalizePath(rawPath);
-        dynamic policy = CreatePolicy();
-        var removed = RemoveRulesFor(policy, path, RuleNameFor(path));
-        var owned = ReadOwnedRules();
-        var blocked = owned.Any(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
-        return new FirewallResponse
-        {
-            Success = !blocked,
-            Blocked = blocked,
-            Message = blocked
+        RequireElevation();
+
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rule in ReadRules().Where(r => !r.All && string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase)))
+            names.Add(rule.Name);
+        names.Add(RuleNameFor(path));
+        names.Add(InboundRuleNameFor(path));
+
+        var removed = 0;
+        foreach (var name in names) removed += DeleteRule(name);
+
+        var state = ReadStateInternal();
+        var blocked = state.BlockedPaths.Contains(path);
+        return BuildResponse(
+            blocked
                 ? $"Windows Firewall kept the block rule for {Path.GetFileName(path)}."
                 : removed > 0
                     ? $"Unblocked internet access for {Path.GetFileName(path)}."
                     : $"No Adawat block rule was found for {Path.GetFileName(path)}.",
-            BlockedPaths = owned.Select(r => r.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            !blocked,
+            path);
+    }
+
+    private static FirewallResponse SetPerAppEnabled(bool enabled)
+    {
+        RequireElevation();
+        var rules = ReadRules().Where(r => !r.All).ToList();
+        if (rules.Count == 0)
+            return BuildResponse("No blocked programs to pause or resume.", true);
+
+        foreach (var rule in rules) SetRuleEnabled(rule.Name, enabled);
+
+        var state = ReadStateInternal();
+        var after = state.Rules.Where(r => !r.All).ToList();
+        var changed = after.Count > 0 && after.All(r => r.Enabled == enabled);
+        var message = changed
+            ? enabled
+                ? "Blocking resumed for every blocked program."
+                : "Blocking paused for every blocked program; the rules are kept."
+            : "Windows Firewall did not change the block rules.";
+        return BuildResponse(message, changed);
+    }
+
+    private static FirewallResponse BlockAll()
+    {
+        RequireElevation();
+        AddRule(OutboundAllName, null, DirectionOut, true);
+        AddRule(InboundAllName, null, DirectionIn, true);
+        try
+        {
+            TcpConnectionCloser.CloseAll();
+        }
+        catch (Exception e)
+        {
+            Trace.WriteLine($"existing connections could not be reset for the global block: {e.Message}");
+        }
+        var state = ReadStateInternal();
+        return BuildResponse(
+            state.AllBlocked ? "All internet connections are blocked." : "The global block rules were added but Windows did not report them as active.",
+            state.AllBlocked);
+    }
+
+    private static FirewallResponse UnblockAll()
+    {
+        RequireElevation();
+        DeleteRule(OutboundAllName);
+        DeleteRule(InboundAllName);
+        var state = ReadStateInternal();
+        return BuildResponse(
+            state.AllBlocked ? "Windows Firewall kept the global block rules." : "All internet connections are allowed again.",
+            !state.AllBlocked);
+    }
+
+    private static void RequireElevation()
+    {
+        if (!IsElevated())
+            throw new UnauthorizedAccessException("Administrator permission is required to change Windows Firewall rules.");
+    }
+
+    private static void AddRule(string name, string? path, int direction, bool enabled = true)
+    {
+        var existing = ReadRules().FirstOrDefault(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (existing != null)
+        {
+            if (existing.Enabled != enabled) SetRuleEnabled(name, enabled);
+            return;
+        }
+
+        try
+        {
+            RunNetsh(AddRuleArguments(name, path, direction, enabled));
+        }
+        catch (Exception netshError)
+        {
+            try
+            {
+                AddRuleViaCom(name, path, direction, enabled);
+            }
+            catch (Exception comError)
+            {
+                throw new InvalidOperationException(
+                    $"Windows Firewall rejected the rule: {FriendlyError(netshError)} / {FriendlyError(comError)}");
+            }
+        }
+    }
+
+    private static List<string> AddRuleArguments(string name, string? path, int direction, bool enabled)
+    {
+        var arguments = new List<string>
+        {
+            "advfirewall", "firewall", "add", "rule",
+            $"name={name}",
+            $"dir={(direction == DirectionIn ? "in" : "out")}",
+            "action=block",
+            $"enable={(enabled ? "yes" : "no")}",
+            "profile=any",
+            "protocol=any",
+        };
+        if (!string.IsNullOrWhiteSpace(path)) arguments.Add($"program={path}");
+        return arguments;
+    }
+
+    private static void AddRuleViaCom(string name, string? path, int direction, bool enabled)
+    {
+        dynamic policy = CreatePolicy();
+        dynamic rule = CreateRule();
+        rule.Name = name;
+        rule.Description = "Blocks network access. Created by Adawat.";
+        if (!string.IsNullOrWhiteSpace(path)) rule.ApplicationName = path;
+        rule.Direction = direction;
+        rule.Action = ActionBlock;
+        rule.Enabled = enabled;
+        rule.Profiles = ProfilesAll;
+        rule.Protocol = ProtocolAny;
+        rule.LocalPorts = "*";
+        rule.RemotePorts = "*";
+        policy.Rules.Add(rule);
+    }
+
+    private static void SetRuleEnabled(string name, bool enabled)
+    {
+        try
+        {
+            dynamic policy = CreatePolicy();
+            foreach (var item in (IEnumerable)policy.Rules)
+            {
+                try
+                {
+                    dynamic rule = item;
+                    if (!string.Equals((string?)rule.Name ?? "", name, StringComparison.OrdinalIgnoreCase)) continue;
+                    rule.Enabled = enabled;
+                    if (Convert.ToBoolean(rule.Enabled) == enabled) return;
+                    break;
+                }
+                catch (Exception) { }
+            }
+        }
+        catch (Exception) { }
+
+        // COM can be unavailable or refuse a partial update; netsh is the fallback.
+        try
+        {
+            RunNetsh(["advfirewall", "firewall", "set", "rule", $"name={name}", "new", $"enable={(enabled ? "yes" : "no")}"]);
+        }
+        catch (Exception e)
+        {
+            Trace.WriteLine($"firewall rule '{name}' could not be {(enabled ? "enabled" : "disabled")}: {e.Message}");
+        }
+    }
+
+    private static int DeleteRule(string name)
+    {
+        bool exists;
+        try { exists = ReadRules().Any(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)); }
+        catch (Exception) { exists = true; }
+        if (!exists) return 0;
+        try
+        {
+            RunNetsh(["advfirewall", "firewall", "delete", "rule", $"name={name}"]);
+        }
+        catch (Exception e)
+        {
+            Trace.WriteLine($"firewall rule '{name}' was not deleted by netsh: {e.Message}");
+            try
+            {
+                dynamic policy = CreatePolicy();
+                policy.Rules.Remove(name);
+            }
+            catch (Exception comError)
+            {
+                Trace.WriteLine($"firewall rule '{name}' was not deleted by COM: {comError.Message}");
+            }
+        }
+
+        try
+        {
+            return ReadRules().Any(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)) ? 0 : 1;
+        }
+        catch (Exception)
+        {
+            return 1;
+        }
+    }
+
+    private static void RunNetsh(IReadOnlyList<string> arguments)
+    {
+        var info = new ProcessStartInfo("netsh.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var argument in arguments) info.ArgumentList.Add(argument);
+
+        using var process = Process.Start(info) ?? throw new InvalidOperationException("netsh could not start.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        var exited = process.WaitForExit(20_000);
+        if (!exited)
+        {
+            try { process.Kill(entireProcessTree: true); } catch (Exception) { }
+        }
+        Task.WaitAll(stdout, stderr);
+        if (!exited) throw new TimeoutException("netsh did not finish in time.");
+        if (process.ExitCode == 0) return;
+
+        var message = (stderr.Result + "\n" + stdout.Result).Trim();
+        throw new InvalidOperationException(string.IsNullOrWhiteSpace(message) ? $"netsh exited with code {process.ExitCode}." : message);
+    }
+
+    private static int CloseExistingTcp(string path)
+    {
+        try
+        {
+            var pids = NetworkProgramScanner.Snapshot()
+                .Where(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase))
+                .SelectMany(p => p.ProcessIds)
+                .ToHashSet();
+            return TcpConnectionCloser.CloseForPids(pids);
+        }
+        catch (Exception e)
+        {
+            Trace.WriteLine($"existing connections could not be reset for '{path}': {e.Message}");
+            return 0;
+        }
+    }
+
+    private static FirewallState ReadStateInternal()
+    {
+        var rules = ReadRules();
+        var perApp = rules.Where(r => !r.All).ToList();
+        var blockedPaths = new HashSet<string>(
+            perApp.Where(r => !string.IsNullOrWhiteSpace(r.Path)).Select(r => r.Path),
+            StringComparer.OrdinalIgnoreCase);
+        return new FirewallState
+        {
+            Readable = true,
+            Rules = rules,
+            BlockedPaths = blockedPaths,
+            BlockingEnabled = perApp.Count > 0 && perApp.All(r => r.Enabled),
+            AllBlocked = rules.Any(r => r.All && r.Enabled && !r.Inbound) &&
+                         rules.Any(r => r.All && r.Enabled && r.Inbound),
+            Elevated = IsElevated(),
         };
     }
 
-    private static FirewallResponse Failure(string message) => new() { Success = false, Message = message };
+    private static FirewallRuleInfo? FindRule(IReadOnlyList<FirewallRuleInfo> rules, string name) =>
+        rules.FirstOrDefault(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase));
 
-    private static int RemoveRulesFor(dynamic policy, string path, string computedName)
-    {
-        var names = new List<string>();
-        var rules = (System.Collections.IEnumerable)policy.Rules;
-        foreach (var item in rules)
-        {
-            try
-            {
-                dynamic rule = item;
-                var name = (string?)rule.Name ?? "";
-                if (!name.StartsWith(RulePrefix, StringComparison.Ordinal)) continue;
-                var app = (string?)rule.ApplicationName ?? "";
-                if (string.Equals(name, computedName, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(app, path, StringComparison.OrdinalIgnoreCase))
-                    names.Add(name);
-            }
-            catch (Exception) { }
-        }
-
-        var removed = 0;
-        foreach (var name in names.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            policy.Rules.Remove(name);
-            removed++;
-        }
-        return removed;
-    }
-
-    private static List<(string Name, string Path)> ReadOwnedRules()
+    private static List<FirewallRuleInfo> ReadRules()
     {
         dynamic policy = CreatePolicy();
-        var result = new List<(string Name, string Path)>();
-        var rules = (System.Collections.IEnumerable)policy.Rules;
-        foreach (var item in rules)
+        var result = new List<FirewallRuleInfo>();
+        foreach (var item in (IEnumerable)policy.Rules)
         {
             try
             {
                 dynamic rule = item;
                 var name = (string?)rule.Name ?? "";
-                if (!name.StartsWith(RulePrefix, StringComparison.Ordinal)) continue;
-                if (Convert.ToInt32(rule.Direction) != DirectionOut) continue;
+                var all = name.StartsWith(AllRulePrefix, StringComparison.Ordinal);
+                if (!all && !name.StartsWith(RulePrefix, StringComparison.Ordinal)) continue;
                 if (Convert.ToInt32(rule.Action) != ActionBlock) continue;
-                if (!Convert.ToBoolean(rule.Enabled)) continue;
-                var app = (string?)rule.ApplicationName ?? "";
-                if (!string.IsNullOrWhiteSpace(app)) result.Add((name, app));
+
+                var direction = Convert.ToInt32(rule.Direction);
+                if (direction != DirectionOut && direction != DirectionIn) continue;
+
+                var path = all ? "" : (string?)rule.ApplicationName ?? "";
+                result.Add(new FirewallRuleInfo
+                {
+                    Name = name,
+                    Path = path,
+                    Enabled = Convert.ToBoolean(rule.Enabled),
+                    Inbound = direction == DirectionIn,
+                    All = all,
+                });
             }
             catch (Exception) { }
         }
@@ -280,6 +594,11 @@ public static class FirewallManager
         if (type == null) throw new InvalidOperationException(missingMessage);
         return Activator.CreateInstance(type) ?? throw new InvalidOperationException(missingMessage);
     }
+
+    private static FirewallResponse Failure(string message) => new() { Success = false, Message = message };
+
+    private static bool IsModification(string action) => (action ?? "").Trim().ToLowerInvariant() is
+        "block" or "unblock" or "pause" or "resume" or "set-enabled" or "block-all" or "unblock-all";
 
     private static string FriendlyError(Exception e)
     {
