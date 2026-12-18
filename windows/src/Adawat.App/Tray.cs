@@ -35,17 +35,19 @@ public static class Tray
         var closeFloats = Entry("Close All Floats", Floats.CloseAll, "\uE8BB");
         menu.Items.Add(closeFloats);
         menu.Items.Add(new Separator());
-        menu.Items.Add(WidgetsHeader());
-        Widget(menu, "Network speeds", Settings.Current.TaskbarNetwork, v => Settings.Current.TaskbarNetwork = v);
-        Widget(menu, "Music player", Settings.Current.TaskbarMusic, v => Settings.Current.TaskbarMusic = v);
-        Widget(menu, "CPU load", Settings.Current.TaskbarCpu, v => Settings.Current.TaskbarCpu = v);
-        Widget(menu, "Memory", Settings.Current.TaskbarRam, v => Settings.Current.TaskbarRam = v);
-        Widget(menu, "GPU load", Settings.Current.TaskbarGpu, v => Settings.Current.TaskbarGpu = v);
-        Widget(menu, "FPS", Settings.Current.TaskbarFps, v => Settings.Current.TaskbarFps = v);
-        Widget(menu, "Storage read/write", Settings.Current.TaskbarStorage, v => Settings.Current.TaskbarStorage = v);
+        var widgets = UI.MenuSubmenu("Taskbar widgets & sensors", "\uE7F4");
+        Widget(widgets, "Network speeds", Settings.Current.TaskbarNetwork, v => Settings.Current.TaskbarNetwork = v);
+        Widget(widgets, "Music player", Settings.Current.TaskbarMusic, v => Settings.Current.TaskbarMusic = v);
+        Widget(widgets, "CPU load", Settings.Current.TaskbarCpu, v => Settings.Current.TaskbarCpu = v);
+        Widget(widgets, "Memory", Settings.Current.TaskbarRam, v => Settings.Current.TaskbarRam = v);
+        Widget(widgets, "GPU load", Settings.Current.TaskbarGpu, v => Settings.Current.TaskbarGpu = v);
+        Widget(widgets, "FPS", Settings.Current.TaskbarFps, v => Settings.Current.TaskbarFps = v);
+        Widget(widgets, "Storage read/write", Settings.Current.TaskbarStorage, v => Settings.Current.TaskbarStorage = v);
+        widgets.Items.Add(new Separator());
+        widgets.Items.Add(Entry("Sensor values", SensorPopup.Show, "\uE9D9"));
+        menu.Items.Add(widgets);
         menu.Items.Add(new Separator());
         menu.Items.Add(Entry("Welcome Guide", WelcomeWindow.Present, "\uE897"));
-        menu.Items.Add(Entry("Sensor values", SensorPopup.Show, "\uE9D9"));
         menu.Items.Add(Entry("Settings", SettingsWindow.Present, "\uE713"));
         menu.Items.Add(new Separator());
         menu.Items.Add(Entry("Exit Adawat", () => Application.Current.Shutdown(), "\uE7E8"));
@@ -55,15 +57,7 @@ public static class Tray
 
     private static MenuItem Entry(string title, Action action, string? icon = null) => UI.MenuEntry(title, action, icon);
 
-    /// <summary>A dimmed header, so the widget switches read as one group.</summary>
-    private static MenuItem WidgetsHeader()
-    {
-        var item = UI.MenuEntry("Taskbar widgets", enabled: false);
-        item.FontSize = 11;
-        return item;
-    }
-
-    private static void Widget(ContextMenu menu, string title, bool on, Action<bool> set)
+    private static void Widget(MenuItem menu, string title, bool on, Action<bool> set)
     {
         var item = UI.MenuEntry(title, () =>
         {

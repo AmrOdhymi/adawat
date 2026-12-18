@@ -2,16 +2,11 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Threading;
 using Adawat.Core;
-using MagickImage = ImageMagick.MagickImage;
-using MagickReadSettings = ImageMagick.MagickReadSettings;
-using MagickColor = ImageMagick.MagickColor;
-using MagickFormat = ImageMagick.MagickFormat;
 
 namespace Adawat.App;
 
-/// <summary>The four-page guide shown on first run: what Adawat does, a practice drag, preferences, and where to find it.</summary>
+/// <summary>The four-page guide shown on first run: the app, the taskbar strip, files and tools, and where to find it.</summary>
 public static class WelcomeWindow
 {
     private static ToolWindow? _open;
@@ -32,39 +27,25 @@ public static class WelcomeWindow
     public static ToolWindow Make(int startPage)
     {
         var window = new ToolWindow("Welcome to Adawat", 580);
-        var page = startPage;
+        var page = Math.Clamp(startPage, 0, 3);
         var host = new ContentControl { Height = 380 };
         var dots = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var back = UI.Button("Back", () => { }, false);
         var next = UI.Button("Continue", () => { }, true);
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
-        var keycaps = new List<(Border Cap, int Key)>();
-        timer.Tick += (_, _) =>
-        {
-            foreach (var (cap, key) in keycaps)
-            {
-                var down = Native.IsDown(key);
-                cap.Background = down ? Theme.Accent : Theme.Surface;
-                foreach (var text in ((StackPanel)cap.Child).Children.OfType<TextBlock>()) text.Foreground = down ? Theme.OnAccent : Theme.Ink;
-            }
-        };
         void Show()
         {
-            keycaps.Clear();
-            host.Content = page switch { 0 => Intro(), 1 => Practice(keycaps), 2 => Preferences(), _ => Finish() };
+            page = Math.Clamp(page, 0, 3);
+            host.Content = page switch { 0 => Intro(), 1 => Strip(), 2 => Tools(), _ => Finish() };
             dots.Children.Clear();
             for (var i = 0; i < 4; i++)
                 dots.Children.Add(new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Margin = new Thickness(3, 0, 3, 0), Background = i == page ? Theme.Accent : Theme.Hairline });
             back.Visibility = page == 0 ? Visibility.Hidden : Visibility.Visible;
             ((TextBlock)((StackPanel)next.Content).Children[0]).Text = L10n.T(page == 3 ? "Get Started" : "Continue");
-            if (page == 1) timer.Start(); else timer.Stop();
         }
         back.Click += (_, _) => { page = Math.Max(0, page - 1); Show(); };
         next.Click += (_, _) => { if (page == 3) window.CloseOnce(); else { page++; Show(); } };
-        window.Closed += (_, _) => timer.Stop();
         window.Body = host;
         window.Leading(back);
-        var footer = new DockPanel { LastChildFill = false };
         window.Trailing(next);
         window.Leading(dots);
         Show();
@@ -87,42 +68,109 @@ public static class WelcomeWindow
         var icon = new Image { Source = new BitmapImage(new Uri("pack://application:,,,/Assets/AppIcon-256.png")), Width = 112, Height = 112, Margin = new Thickness(0, 0, 0, 18) };
         var title = UI.Text("Welcome to Adawat", 26, FontWeights.Bold);
         title.FontFamily = Theme.Display;
-        var text = UI.Text("Convert, compress and edit any file while you drag it. Everything stays on your PC.", 14, color: Theme.Muted, wrap: true);
+        var text = UI.Text("Network, music, sensors and handy tools — right on your taskbar.", 14, color: Theme.Muted, wrap: true);
         text.TextAlignment = TextAlignment.Center;
         text.MaxWidth = 380;
         text.Margin = new Thickness(0, 10, 0, 0);
         return Centered(icon, title, text);
     }
 
-    private static UIElement Practice(List<(Border, int)> keycaps)
+    private static UIElement Strip()
     {
-        var title = UI.Text("Try it now", 22, FontWeights.Bold);
-        title.Margin = new Thickness(0, 0, 0, 22);
-        var steps = new Grid();
-        steps.ColumnDefinitions.Add(new ColumnDefinition());
-        steps.ColumnDefinitions.Add(new ColumnDefinition());
-        var file = PracticeFile();
-        var tile = new StackPanel { Cursor = System.Windows.Input.Cursors.Hand };
-        tile.Children.Add(new Image { Source = ShellThumbnail.For(file, 160) ?? new BitmapImage(new Uri(file)), Width = 92, Height = 92 });
-        tile.Children.Add(UI.Text(Path.GetFileName(file), 11, color: Theme.Muted).Pad(0, 4));
-        tile.MouseMove += (_, e) =>
+        var title = UI.Text("Your taskbar strip", 22, FontWeights.Bold);
+        var lead = UI.Text("One quiet strip next to the clock. Click any capsule to open it.", 12.5, color: Theme.Muted, wrap: true);
+        lead.TextAlignment = TextAlignment.Center;
+        lead.MaxWidth = 420;
+        lead.Margin = new Thickness(0, 8, 0, 18);
+
+        var grid = new Grid { Width = 452 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.RowDefinitions.Add(new RowDefinition());
+        grid.RowDefinitions.Add(new RowDefinition());
+
+        void Add(int row, int column, FrameworkElement badge, string heading, string detail)
         {
-            if (e.LeftButton != System.Windows.Input.MouseButtonState.Pressed) return;
-            DragDrop.DoDragDrop(tile, new DataObject(DataFormats.FileDrop, new[] { file }), DragDropEffects.Copy);
-        };
-        var first = Centered(Badge("1"), UI.Text("Step 1. Drag the photo.", 13, FontWeights.SemiBold).Pad(0, 8), tile);
-        var caps = new StackPanel { Orientation = Orientation.Horizontal, FlowDirection = FlowDirection.LeftToRight };
+            var content = new Grid();
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            badge.Margin = new Thickness(0, 0, 10, 0);
+            badge.VerticalAlignment = VerticalAlignment.Top;
+            content.Children.Add(badge);
+            var words = new StackPanel();
+            words.Children.Add(UI.Text(heading, 12, FontWeights.SemiBold));
+            var body = UI.Text(detail, 10.5, color: Theme.Muted, wrap: true);
+            body.Margin = new Thickness(0, 2, 0, 0);
+            words.Children.Add(body);
+            Grid.SetColumn(words, 1);
+            content.Children.Add(words);
+            var card = new Border
+            {
+                Background = Theme.Surface,
+                BorderBrush = Theme.Hairline,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(11, 10, 11, 10),
+                Margin = new Thickness(column == 0 ? 0 : 5, row == 0 ? 0 : 10, column == 1 ? 0 : 5, row == 1 ? 10 : 0),
+                Child = content,
+            }.Radius("Theme.RadiusLarge");
+            Grid.SetRow(card, row);
+            Grid.SetColumn(card, column);
+            grid.Children.Add(card);
+        }
+
+        Border Badge(FrameworkElement glyph)
+        {
+            glyph.HorizontalAlignment = HorizontalAlignment.Center;
+            glyph.VerticalAlignment = VerticalAlignment.Center;
+            return new Border
+            {
+                Width = 32,
+                Height = 32,
+                CornerRadius = new CornerRadius(9),
+                Background = Theme.AccentSoft,
+                Child = glyph,
+            };
+        }
+
+        var dot = new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, Fill = Theme.Accent };
+        Add(0, 0, Badge(dot), "Accent dot", "Click for the menu. Drag it up for the Quick Wheel.");
+        Add(1, 0, Badge(UI.Icon("\uE968", 14, Theme.Accent)), "Network", "Hover for top programs. Click for full usage.");
+        Add(0, 1, Badge(UI.Icon("\uE8D6", 14, Theme.Accent)), "Music", "Click to open the player, or drop audio and video files.");
+        Add(1, 1, Badge(UI.Icon("\uE9D9", 14, Theme.Accent)), "Sensors", "CPU, memory, GPU, FPS and disk. Choose a layout in Settings.");
+        return Centered(title, lead, grid);
+    }
+
+    private static UIElement Tools()
+    {
         var settings = Settings.Current;
+        var title = UI.Text("Quick tools and files", 22, FontWeights.Bold);
+        var lead = UI.Text("Drag files and press a key to open a wheel, or use the Quick Wheel for everyday tools.", 12.5, color: Theme.Muted, wrap: true);
+        lead.TextAlignment = TextAlignment.Center;
+        lead.MaxWidth = 430;
+        lead.Margin = new Thickness(0, 8, 0, 16);
+
+        var caps = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
         foreach (var (key, mode) in new[] { (settings.ConvertKey, "Convert"), (settings.ToolsKey, "Tools"), (settings.ActionsKey, "Actions") })
         {
             if (key == ModifierKey.None) continue;
             var inner = new StackPanel();
-            inner.Children.Add(UI.Text(key switch { ModifierKey.Shift => "⇧", ModifierKey.Ctrl => "Ctrl", _ => "Alt" }, 15, FontWeights.SemiBold).Pad(0, 0));
-            ((TextBlock)inner.Children[0]).HorizontalAlignment = HorizontalAlignment.Center;
-            var label = UI.Text(Tray.Key(key), 10.5, color: Theme.Muted);
-            label.HorizontalAlignment = HorizontalAlignment.Center;
-            inner.Children.Add(label);
-            var cap = new Border { Width = 70, Height = 60, Background = Theme.Surface, BorderBrush = Theme.Hairline, BorderThickness = new Thickness(1), Child = inner, Margin = new Thickness(5, 0, 5, 0), Padding = new Thickness(0, 8, 0, 0) }.Radius("Theme.RadiusMedium");
+            var symbol = UI.Text(key switch { ModifierKey.Shift => "⇧", ModifierKey.Ctrl => "Ctrl", _ => "Alt" }, 15, FontWeights.SemiBold);
+            symbol.HorizontalAlignment = HorizontalAlignment.Center;
+            var name = UI.Text(Tray.Key(key), 10.5, color: Theme.Muted);
+            name.HorizontalAlignment = HorizontalAlignment.Center;
+            inner.Children.Add(symbol);
+            inner.Children.Add(name);
+            var cap = new Border
+            {
+                Width = 76,
+                Height = 58,
+                Background = Theme.Surface,
+                BorderBrush = Theme.Hairline,
+                BorderThickness = new Thickness(1),
+                Child = inner,
+                Margin = new Thickness(5, 0, 5, 0),
+                Padding = new Thickness(0, 8, 0, 0),
+            }.Radius("Theme.RadiusMedium");
             var column = new StackPanel();
             column.Children.Add(cap);
             var caption = UI.Text(mode, 11, color: Theme.Muted);
@@ -130,63 +178,74 @@ public static class WelcomeWindow
             caption.Margin = new Thickness(0, 6, 0, 0);
             column.Children.Add(caption);
             caps.Children.Add(column);
-            keycaps.Add((cap, key switch { ModifierKey.Shift => Native.VK_SHIFT, ModifierKey.Ctrl => Native.VK_CONTROL, _ => Native.VK_MENU }));
         }
-        var second = Centered(Badge("2"), UI.Text("Step 2. While dragging, press a key.", 13, FontWeights.SemiBold).Pad(0, 8), caps);
-        Grid.SetColumn(second, 1);
-        steps.Children.Add(first);
-        steps.Children.Add(second);
-        var hint = new Border { Background = Theme.Card, Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(0, 26, 0, 0),
-                                Child = UI.Text("The wheel stays open until you drop.", 12, color: Theme.Muted) }.Radius("Theme.RadiusLarge");
-        return Centered(title, steps, hint);
-    }
+        if (caps.Children.Count == 0)
+            caps.Children.Add(UI.Text("Set wheel keys in Settings.", 11.5, color: Theme.Muted));
 
-    private static Border Badge(string number) => new()
-    {
-        Width = 26, Height = 26, CornerRadius = new CornerRadius(13), Background = Theme.Accent,
-        Child = new TextBlock { Text = number, Foreground = Theme.OnAccent, FontWeight = FontWeights.Bold, FontFamily = Theme.Font, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-    };
-
-    private static UIElement Preferences()
-    {
-        var settings = Settings.Current;
-        var title = UI.Text("Make it yours", 22, FontWeights.Bold);
-        title.Margin = new Thickness(0, 0, 0, 18);
-        var card = new StackPanel { Width = 420 };
-        card.Children.Add(UI.Check("Start Adawat when Windows starts", Startup.IsEnabled, Startup.Set).Pad(0, 4));
-        card.Children.Add(UI.Caption("Adawat lives next to the clock, so it is ready whenever you drag a file."));
-        card.Children.Add(UI.Divider());
-        card.Children.Add(UI.Check("Sound and haptic feedback", settings.PlaySounds, v => { settings.PlaySounds = v; settings.Save(); }).Pad(0, 4));
-        card.Children.Add(UI.Check("Show results in a Float", settings.ShowResultsInFloat, v => { settings.ShowResultsInFloat = v; settings.Save(); }).Pad(0, 4));
-        var box = new Border { Background = Theme.Surface, Padding = new Thickness(18), BorderBrush = Theme.Hairline, BorderThickness = new Thickness(1), Child = card }.Radius("Theme.RadiusLarge");
-        return Centered(title, box);
+        var shortcut = settings.QuickWheelHotkey.Contains('+') ? settings.QuickWheelHotkey.Replace("+", " + ") : settings.QuickWheelHotkey;
+        var quickContent = new Grid();
+        quickContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        quickContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        quickContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var quickBadge = new Border
+        {
+            Width = 32,
+            Height = 32,
+            CornerRadius = new CornerRadius(9),
+            Background = Theme.AccentSoft,
+            Margin = new Thickness(0, 0, 10, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = UI.Icon("\uE71D", 14, Theme.Accent),
+        };
+        ((TextBlock)quickBadge.Child).HorizontalAlignment = HorizontalAlignment.Center;
+        quickContent.Children.Add(quickBadge);
+        var quickWords = new StackPanel();
+        quickWords.Children.Add(UI.Text("Quick Wheel", 12.5, FontWeights.SemiBold));
+        var quickDetail = UI.Text("Screenshots, QR codes, translation, clipboard, notepad and more.", 10.5, color: Theme.Muted, wrap: true);
+        quickDetail.Margin = new Thickness(0, 2, 0, 0);
+        quickWords.Children.Add(quickDetail);
+        Grid.SetColumn(quickWords, 1);
+        quickContent.Children.Add(quickWords);
+        var shortcutPill = new Border
+        {
+            Background = Theme.AccentSoft,
+            Padding = new Thickness(9, 4, 9, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 0, 0),
+            Child = UI.Text(shortcut, 11, FontWeights.SemiBold, Theme.Accent),
+        }.Radius("Theme.RadiusSmall");
+        Grid.SetColumn(shortcutPill, 2);
+        quickContent.Children.Add(shortcutPill);
+        var quick = new Border
+        {
+            Width = 430,
+            Background = Theme.Surface,
+            BorderBrush = Theme.Hairline,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(14, 11, 14, 11),
+            Margin = new Thickness(0, 20, 0, 0),
+            Child = quickContent,
+        }.Radius("Theme.RadiusLarge");
+        return Centered(title, lead, caps, quick);
     }
 
     private static UIElement Finish()
     {
-        var check = new Border { Width = 72, Height = 72, CornerRadius = new CornerRadius(36), Background = Theme.AccentSoft, Margin = new Thickness(0, 0, 0, 18),
-                                 Child = UI.Icon("", 30, Theme.Accent) };
+        var check = new Border
+        {
+            Width = 72,
+            Height = 72,
+            CornerRadius = new CornerRadius(36),
+            Background = Theme.AccentSoft,
+            Margin = new Thickness(0, 0, 0, 18),
+            Child = UI.Icon("\uE73E", 30, Theme.Accent),
+        };
         ((TextBlock)check.Child).HorizontalAlignment = HorizontalAlignment.Center;
         var title = UI.Text("You're all set", 24, FontWeights.Bold);
-        var text = UI.Text("Find the Adawat icon next to the clock for Floats, Settings and this guide.", 14, color: Theme.Muted, wrap: true);
+        var text = UI.Text("Find the accent dot next to the clock. Click it for Settings, Floats and more.", 14, color: Theme.Muted, wrap: true);
         text.TextAlignment = TextAlignment.Center;
         text.MaxWidth = 380;
         text.Margin = new Thickness(0, 10, 0, 0);
         return Centered(check, title, text);
-    }
-
-    /// <summary>A small colourful photo to practise on, kept in %APPDATA% so results land beside it.</summary>
-    private static string PracticeFile()
-    {
-        var folder = Path.Combine(Settings.Folder, "Practice");
-        Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, "Practice Photo.png");
-        if (File.Exists(path)) return path;
-        var settings = new MagickReadSettings { Width = 600, Height = 600 };
-        settings.SetDefine("gradient:angle", "135");
-        using var image = new MagickImage("gradient:#7F70FF-#3B2AA8", settings);
-        new ImageMagick.Drawing.Drawables().FillColor(new MagickColor("#7CF2C8")).Circle(300, 300, 300, 170).Draw(image);
-        image.Write(path, MagickFormat.Png);
-        return path;
     }
 }

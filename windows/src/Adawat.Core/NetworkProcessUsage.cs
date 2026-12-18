@@ -16,7 +16,8 @@ public readonly record struct NetworkProcessSnapshot(bool Ready, IReadOnlyList<N
 /// <summary>
 /// Polls the TCP extended statistics (ESTATS) MIB for every active connection and groups the
 /// byte deltas by program. Both the owner table and the per-connection data reads work for
-/// standard users, so the taskbar hover panel can rank live traffic without elevation.
+/// standard users, so the taskbar hover panel can rank live traffic without elevation. Rates are
+/// averaged over a one-second rolling window without hiding tiny non-zero transfers.
 /// </summary>
 public static class NetworkProcessMonitor
 {
@@ -28,20 +29,24 @@ public static class NetworkProcessMonitor
     private const uint ErrorInsufficientBuffer = 122;
     private const int Tcp4RowSize = 24;
     private const int Tcp6RowSize = 56;
+    private const double RateWindowSeconds = 1.0;
     private const double ResetGapSeconds = 10;
     // A closed connection or a reused row can briefly return uninitialized counters with a
     // success code. Real per-connection byte totals stay far below these ceilings, so rejecting
     // impossible values keeps stray memory out of the ranking.
     private const ulong MaxCounterBytes = 1UL << 46;          // 64 TiB per connection
     private const double MaxConnectionRate = 25_000_000_000;  // 200 Gbit/s per connection
+    private const double ClockEpsilon = 0.02;
 
     private static readonly object Gate = new();
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
     private static readonly Dictionary<ConnectionKey, ConnectionCounter> Connections = new();
-    private static readonly Dictionary<string, ProgramRate> ProgramRates = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, ProgramHistory> Histories = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<int, (string Name, string Path)> ProcessCache = new();
     private static IReadOnlyList<NetworkProcessRate> _top = [];
     private static bool _ready;
+    private static bool _v4Established;
+    private static bool _v6Established;
     private static double _lastAt;
     private static int _sampling;
 
@@ -71,10 +76,12 @@ public static class NetworkProcessMonitor
         lock (Gate)
         {
             Connections.Clear();
-            ProgramRates.Clear();
+            Histories.Clear();
             ProcessCache.Clear();
             _top = [];
             _ready = false;
+            _v4Established = false;
+            _v6Established = false;
             _lastAt = 0;
         }
     }
@@ -101,7 +108,8 @@ public static class NetworkProcessMonitor
     {
         var now = Clock.Elapsed.TotalSeconds;
         var previousAt = _lastAt;
-        _lastAt = now;
+        // Two immediate calls would turn a tiny interval into a meaningless spike.
+        if (previousAt > 0 && now > previousAt && now - previousAt < ClockEpsilon) return;
         var baseline = previousAt <= 0 || now <= previousAt || now - previousAt > ResetGapSeconds;
         var seconds = baseline ? 0 : now - previousAt;
 
@@ -109,48 +117,113 @@ public static class NetworkProcessMonitor
         var pids = new HashSet<int>();
         var raw = baseline ? null : new Dictionary<string, RawProgram>(StringComparer.OrdinalIgnoreCase);
         var rod = Marshal.AllocHGlobal(RodSize);
+        bool v4Ok;
+        bool v6Ok;
         try
         {
-            ReadFamily(ipv6: false, rod, now, baseline, seen, pids, raw);
-            ReadFamily(ipv6: true, rod, now, baseline, seen, pids, raw);
+            // A family that has never produced a baseline (for example IPv6 was unavailable at
+            // startup) only establishes its connection counters on its first successful read,
+            // instead of mistaking every existing connection for new traffic.
+            v4Ok = ReadFamily(ipv6: false, rod, now, seconds, baseline || !_v4Established, seen, pids, raw);
+            v6Ok = ReadFamily(ipv6: true, rod, now, seconds, baseline || !_v6Established, seen, pids, raw);
         }
         finally
         {
             Marshal.FreeHGlobal(rod);
         }
 
-        foreach (var key in Connections.Keys.Where(k => !seen.Contains(k)).ToList()) Connections.Remove(key);
-        foreach (var pid in ProcessCache.Keys.Where(p => !pids.Contains(p)).ToList()) ProcessCache.Remove(pid);
+        // Keep the previous timestamp when both tables failed so the next successful read covers
+        // the whole gap; the per-connection elapsed scaling turns its bytes into the same window.
+        if (!v4Ok && !v6Ok)
+        {
+            _top = [];
+            _ready = false;
+            return;
+        }
+        _lastAt = now;
+        if (v4Ok) _v4Established = true;
+        if (v6Ok) _v6Established = true;
+
+        // Keep baselines for a failed family read; dropping them would make the next successful
+        // read treat every existing connection as new and count its whole lifetime as traffic.
+        if (v4Ok || v6Ok)
+        {
+            foreach (var key in Connections.Keys.Where(k => !seen.Contains(k) && (k.V6 ? v6Ok : v4Ok)).ToList())
+                Connections.Remove(key);
+        }
+        if (v4Ok && v6Ok)
+        {
+            foreach (var pid in ProcessCache.Keys.Where(p => !pids.Contains(p)).ToList())
+                ProcessCache.Remove(pid);
+        }
 
         if (baseline)
         {
-            ProgramRates.Clear();
+            Histories.Clear();
             _top = [];
             _ready = false;
             return;
         }
 
-        var next = new Dictionary<string, ProgramRate>(StringComparer.OrdinalIgnoreCase);
-        var ranked = new List<NetworkProcessRate>();
-        if (raw is not null)
+        if (raw is null)
         {
-            var alpha = Math.Clamp(seconds / 0.9, 0.35, 0.9);
-            foreach (var (key, item) in raw)
-            {
-                var down = item.Down;
-                var up = item.Up;
-                if (ProgramRates.TryGetValue(key, out var previous) && now - previous.At <= 3)
-                {
-                    down = previous.Down * (1 - alpha) + down * alpha;
-                    up = previous.Up * (1 - alpha) + up * alpha;
-                }
-                next[key] = new ProgramRate(down, up, now);
-                if (down + up >= 1) ranked.Add(new NetworkProcessRate(item.Name, item.Path, down, up));
-            }
+            _top = [];
+            _ready = false;
+            return;
         }
 
-        ProgramRates.Clear();
-        foreach (var pair in next) ProgramRates[pair.Key] = pair.Value;
+        var next = new Dictionary<string, ProgramHistory>(StringComparer.OrdinalIgnoreCase);
+        var ranked = new List<NetworkProcessRate>();
+        var keys = new HashSet<string>(Histories.Keys, StringComparer.OrdinalIgnoreCase);
+        foreach (var key in raw.Keys) keys.Add(key);
+
+        foreach (var key in keys)
+        {
+            Histories.TryGetValue(key, out var previous);
+            raw.TryGetValue(key, out var item);
+            var name = item?.Name ?? previous?.Name ?? "";
+            var path = item?.Path ?? previous?.Path ?? "";
+            var slices = previous is null ? new List<Slice>() : new List<Slice>(previous.Slices);
+            var downBytes = item?.DownBytes ?? 0;
+            var upBytes = item?.UpBytes ?? 0;
+            if (downBytes > 0 || upBytes > 0 || slices.Count > 0)
+                slices.Add(new Slice(seconds, downBytes, upBytes));
+
+            // Keep the newest slices covering about one second, including zero slices so a
+            // program that stops sending decays to zero instead of keeping its last burst.
+            var covered = 0.0;
+            var start = 0;
+            for (var i = slices.Count - 1; i >= 0; i--)
+            {
+                covered += slices[i].Seconds;
+                if (covered >= RateWindowSeconds)
+                {
+                    start = i;
+                    break;
+                }
+            }
+            if (start > 0) slices.RemoveRange(0, start);
+
+            var span = 0.0;
+            var windowDown = 0.0;
+            var windowUp = 0.0;
+            foreach (var slice in slices)
+            {
+                span += slice.Seconds;
+                windowDown += slice.DownBytes;
+                windowUp += slice.UpBytes;
+            }
+            if (span <= 0) continue;
+
+            var down = windowDown / span;
+            var up = windowUp / span;
+            if (down <= 0 && up <= 0) continue;
+            next[key] = new ProgramHistory(name, path, slices);
+            ranked.Add(new NetworkProcessRate(name, path, down, up));
+        }
+
+        Histories.Clear();
+        foreach (var pair in next) Histories[pair.Key] = pair.Value;
         _top = ranked
             .OrderByDescending(p => p.Total)
             .ThenByDescending(p => p.Down)
@@ -160,17 +233,18 @@ public static class NetworkProcessMonitor
         _ready = true;
     }
 
-    private static void ReadFamily(
+    private static bool ReadFamily(
         bool ipv6,
         IntPtr rod,
         double now,
+        double seconds,
         bool baseline,
         HashSet<ConnectionKey> seen,
         HashSet<int> pids,
         Dictionary<string, RawProgram>? raw)
     {
         var family = ipv6 ? AfInet6 : AfInet;
-        if (QueryTcpTable(family, out var table, out var size) != 0) return;
+        if (QueryTcpTable(family, out var table, out var size) != 0) return false;
         try
         {
             var count = Marshal.ReadInt32(table);
@@ -204,7 +278,7 @@ public static class NetworkProcessMonitor
                         RemoteAddr = remoteAddr,
                         RemotePort = remotePort,
                     };
-                    ReadStats(ref mib, key, pid, rod, now, baseline, seen, pids, raw);
+                    ReadStats(ref mib, key, pid, rod, now, seconds, baseline, seen, pids, raw);
                 }
                 else
                 {
@@ -233,9 +307,10 @@ public static class NetworkProcessMonitor
                     row6.RemotePort = remotePort;
                     Buffer.BlockCopy(localBytes, 0, row6.LocalAddr, 0, 16);
                     Buffer.BlockCopy(remoteBytes, 0, row6.RemoteAddr, 0, 16);
-                    ReadStats(ref row6, key, pid, rod, now, baseline, seen, pids, raw);
+                    ReadStats(ref row6, key, pid, rod, now, seconds, baseline, seen, pids, raw);
                 }
             }
+            return true;
         }
         finally
         {
@@ -249,6 +324,7 @@ public static class NetworkProcessMonitor
         int pid,
         IntPtr rod,
         double now,
+        double seconds,
         bool baseline,
         HashSet<ConnectionKey> seen,
         HashSet<int> pids,
@@ -258,7 +334,7 @@ public static class NetworkProcessMonitor
         for (var i = 0; i < RodSize / 8; i++) Marshal.WriteInt64(rod, i * 8, 0);
         var result = GetPerTcpConnectionEStats(ref row, TcpConnectionEstatsData, IntPtr.Zero, 0, 0, IntPtr.Zero, 0, 0, rod, 0, RodSize);
         if (result != 0) return;
-        RecordStats(key, pid, rod, now, baseline, pids, raw);
+        RecordStats(key, pid, rod, now, seconds, baseline, pids, raw);
     }
 
     private static void ReadStats(
@@ -267,6 +343,7 @@ public static class NetworkProcessMonitor
         int pid,
         IntPtr rod,
         double now,
+        double seconds,
         bool baseline,
         HashSet<ConnectionKey> seen,
         HashSet<int> pids,
@@ -276,7 +353,7 @@ public static class NetworkProcessMonitor
         for (var i = 0; i < RodSize / 8; i++) Marshal.WriteInt64(rod, i * 8, 0);
         var result = GetPerTcp6ConnectionEStats(ref row, TcpConnectionEstatsData, IntPtr.Zero, 0, 0, IntPtr.Zero, 0, 0, rod, 0, RodSize);
         if (result != 0) return;
-        RecordStats(key, pid, rod, now, baseline, pids, raw);
+        RecordStats(key, pid, rod, now, seconds, baseline, pids, raw);
     }
 
     private static void RecordStats(
@@ -284,6 +361,7 @@ public static class NetworkProcessMonitor
         int pid,
         IntPtr rod,
         double now,
+        double seconds,
         bool baseline,
         HashSet<int> pids,
         Dictionary<string, RawProgram>? raw)
@@ -293,42 +371,50 @@ public static class NetworkProcessMonitor
         if (bytesIn > MaxCounterBytes || bytesOut > MaxCounterBytes) return;
         pids.Add(pid);
 
-        if (!Connections.TryGetValue(key, out var previous))
+        if (baseline || raw is null || seconds <= 0)
         {
             Connections[key] = new ConnectionCounter(bytesIn, bytesOut, now);
             return;
         }
 
-        if (baseline || raw is null)
+        double down;
+        double up;
+        if (Connections.TryGetValue(key, out var previous))
         {
+            var elapsed = now - previous.At;
+            if (elapsed <= 0 || elapsed > ResetGapSeconds || bytesIn < previous.In || bytesOut < previous.Out)
+            {
+                Connections[key] = new ConnectionCounter(bytesIn, bytesOut, now);
+                return;
+            }
+            down = bytesIn - previous.In;
+            up = bytesOut - previous.Out;
             Connections[key] = new ConnectionCounter(bytesIn, bytesOut, now);
-            return;
+            if (down / elapsed > MaxConnectionRate || up / elapsed > MaxConnectionRate)
+            {
+                // Re-base instead of keeping a stuck previous row that would reject every later read.
+                return;
+            }
+            // A connection whose stats read failed for a tick covers a longer span; scale its
+            // bytes to the current sampling interval so the rolling window stays consistent.
+            if (elapsed > seconds * 1.5)
+            {
+                down *= seconds / elapsed;
+                up *= seconds / elapsed;
+            }
+        }
+        else
+        {
+            // The connection was not present in the previous owner table, so it was opened since
+            // that sample. Counting its initial payload catches short-lived transfers that would
+            // otherwise only receive a baseline and then disappear before the next poll.
+            down = bytesIn;
+            up = bytesOut;
+            Connections[key] = new ConnectionCounter(bytesIn, bytesOut, now);
+            if (down / seconds > MaxConnectionRate || up / seconds > MaxConnectionRate) return;
         }
 
-        var seconds = now - previous.At;
-        if (seconds <= 0 || seconds > ResetGapSeconds)
-        {
-            Connections[key] = new ConnectionCounter(bytesIn, bytesOut, now);
-            return;
-        }
-
-        // A connection that disappears between the table read and the ESTATS call can report
-        // uninitialized data; a lower total means the row was reset or reused.
-        if (bytesIn < previous.In || bytesOut < previous.Out)
-        {
-            Connections[key] = new ConnectionCounter(bytesIn, bytesOut, now);
-            return;
-        }
-
-        var down = bytesIn - previous.In;
-        var up = bytesOut - previous.Out;
-        if (down / seconds > MaxConnectionRate || up / seconds > MaxConnectionRate)
-        {
-            // Keep the last good baseline so the next clean read spans the whole interval.
-            return;
-        }
-        Connections[key] = new ConnectionCounter(bytesIn, bytesOut, now);
-        if (down == 0 && up == 0) return;
+        if (down <= 0 && up <= 0) return;
 
         var info = ResolveProcess(pid);
         var groupKey = string.IsNullOrWhiteSpace(info.Path) ? $"pid:{pid}" : info.Path;
@@ -337,8 +423,8 @@ public static class NetworkProcessMonitor
             item = new RawProgram(info.Name, info.Path);
             raw[groupKey] = item;
         }
-        item.Down += down / seconds;
-        item.Up += up / seconds;
+        item.DownBytes += down;
+        item.UpBytes += up;
     }
 
     private static (string Name, string Path) ResolveProcess(int pid)
@@ -417,14 +503,21 @@ public static class NetworkProcessMonitor
 
     private readonly record struct ConnectionCounter(ulong In, ulong Out, double At);
 
-    private readonly record struct ProgramRate(double Down, double Up, double At);
+    private readonly record struct Slice(double Seconds, double DownBytes, double UpBytes);
+
+    private sealed class ProgramHistory(string name, string path, List<Slice> slices)
+    {
+        public string Name { get; } = name;
+        public string Path { get; } = path;
+        public List<Slice> Slices { get; } = slices;
+    }
 
     private sealed class RawProgram(string name, string path)
     {
         public string Name { get; } = name;
         public string Path { get; } = path;
-        public double Down { get; set; }
-        public double Up { get; set; }
+        public double DownBytes { get; set; }
+        public double UpBytes { get; set; }
     }
 
     [StructLayout(LayoutKind.Sequential)]

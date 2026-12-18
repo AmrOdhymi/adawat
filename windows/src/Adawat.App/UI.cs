@@ -309,6 +309,19 @@ public static class UI
     /// <summary>A menu item that resolves its text and icon colour from live theme resources.</summary>
     public static MenuItem MenuEntry(string title, Action? click = null, string? icon = null, bool enabled = true)
     {
+        var item = CreateMenuEntry(title, icon, enabled);
+        if (click is not null) item.Click += (_, _) => click();
+        return item;
+    }
+
+    /// <summary>A submenu header; add child entries with <c>Items.Add</c>.</summary>
+    public static MenuItem MenuSubmenu(string title, string? icon = null)
+    {
+        return CreateMenuEntry(title, icon, enabled: true);
+    }
+
+    private static MenuItem CreateMenuEntry(string title, string? icon, bool enabled)
+    {
         // A TextBlock header with trimming off keeps every label whole. MenuItem's default string
         // presenter can ellipse a long label even when the menu has room for the full text.
         var label = new TextBlock
@@ -327,7 +340,6 @@ public static class UI
             glyph.SetResourceReference(TextBlock.ForegroundProperty, "Theme.Ink");
             item.Icon = glyph;
         }
-        if (click is not null) item.Click += (_, _) => click();
         return item;
     }
 
@@ -717,18 +729,69 @@ public static class UI
         header.SetValue(ContentPresenter.ContentTemplateProperty, new TemplateBindingExtension(MenuItem.HeaderTemplateProperty));
         header.SetValue(ContentPresenter.ContentStringFormatProperty, new TemplateBindingExtension(MenuItem.HeaderStringFormatProperty));
         header.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        var arrow = new FrameworkElementFactory(typeof(TextBlock), "Arrow");
+        arrow.SetValue(TextBlock.TextProperty, "\uE76C");
+        arrow.SetValue(TextBlock.FontFamilyProperty, Theme.Icons);
+        arrow.SetValue(TextBlock.FontSizeProperty, 10.0);
+        arrow.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Right);
+        arrow.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
+        arrow.SetValue(FrameworkElement.WidthProperty, 14.0);
+        arrow.SetValue(FrameworkElement.MarginProperty, new Thickness(12, 0, 0, 0));
+        arrow.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
         panel.AppendChild(icon);
         panel.AppendChild(header);
+        panel.AppendChild(arrow);
         border.AppendChild(panel);
-        template.VisualTree = border;
+
+        // A submenu opens through the standard PART_Popup hook, in the same themed card as the
+        // root menu. It only shows when the item has children, so leaf items look unchanged.
+        var popup = new FrameworkElementFactory(typeof(Popup), "PART_Popup");
+        popup.SetValue(Popup.AllowsTransparencyProperty, true);
+        popup.SetValue(Popup.FocusableProperty, false);
+        popup.SetValue(Popup.PopupAnimationProperty, PopupAnimation.None);
+        popup.SetValue(Popup.PlacementProperty, PlacementMode.Right);
+        popup.SetValue(Popup.HorizontalOffsetProperty, 2.0);
+        popup.SetValue(Popup.VerticalOffsetProperty, -5.0);
+        popup.SetBinding(Popup.IsOpenProperty, new Binding(nameof(MenuItem.IsSubmenuOpen))
+        {
+            RelativeSource = new RelativeSource(RelativeSourceMode.TemplatedParent),
+        });
+        popup.SetBinding(Popup.PlacementTargetProperty, new Binding
+        {
+            RelativeSource = new RelativeSource(RelativeSourceMode.TemplatedParent),
+        });
+        var submenu = new FrameworkElementFactory(typeof(Border), "SubmenuBack");
+        submenu.SetResourceReference(Border.BackgroundProperty, "Theme.Surface");
+        submenu.SetResourceReference(Border.BorderBrushProperty, "Theme.LineStrong");
+        submenu.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        submenu.SetValue(Border.PaddingProperty, new Thickness(4));
+        submenu.SetValue(FrameworkElement.MinWidthProperty, 220.0);
+        submenu.Radius("Theme.RadiusMedium");
+        var scroll = new FrameworkElementFactory(typeof(ScrollViewer));
+        scroll.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
+        scroll.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
+        scroll.SetValue(ScrollViewer.CanContentScrollProperty, false);
+        scroll.SetValue(UIElement.FocusableProperty, false);
+        var items = new FrameworkElementFactory(typeof(ItemsPresenter));
+        scroll.AppendChild(items);
+        submenu.AppendChild(scroll);
+        popup.AppendChild(submenu);
+
+        var root = new FrameworkElementFactory(typeof(Grid));
+        root.AppendChild(border);
+        root.AppendChild(popup);
+        template.VisualTree = root;
 
         var highlight = new Trigger { Property = MenuItem.IsHighlightedProperty, Value = true };
         highlight.Setters.Add(new Setter(Border.BackgroundProperty, Res("Theme.AccentSoft"), "Back"));
         highlight.Setters.Add(new Setter(Control.ForegroundProperty, Res("Theme.Accent")));
         var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
         disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45));
+        var hasItems = new Trigger { Property = ItemsControl.HasItemsProperty, Value = true };
+        hasItems.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "Arrow"));
         template.Triggers.Add(highlight);
         template.Triggers.Add(disabled);
+        template.Triggers.Add(hasItems);
 
         var style = new Style(typeof(MenuItem));
         style.Setters.Add(new Setter(Control.TemplateProperty, template));

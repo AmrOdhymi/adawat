@@ -235,6 +235,7 @@ internal sealed class TaskbarMonitorView : Grid
         _subscribed = true;
         MusicLibrary.Changed += UpdateMusic;
         MusicPlayer.Changed += UpdateMusic;
+        NetworkMonitor.Sampled += OnNetworkSampled;
     }
 
     public void Stop()
@@ -249,6 +250,17 @@ internal sealed class TaskbarMonitorView : Grid
         _subscribed = false;
         MusicLibrary.Changed -= UpdateMusic;
         MusicPlayer.Changed -= UpdateMusic;
+        NetworkMonitor.Sampled -= OnNetworkSampled;
+    }
+
+    /// <summary>Refreshes the network capsule and hover panel as soon as the sampler publishes a tick.</summary>
+    private void OnNetworkSampled()
+    {
+        if (!_subscribed || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            if (_subscribed) UpdateNetwork();
+        }));
     }
 
     /// <summary>Builds the row for a layout, or clears up when the layout is unchanged.</summary>
