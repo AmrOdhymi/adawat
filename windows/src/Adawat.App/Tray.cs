@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using Adawat.App.Wheel;
 using Adawat.Core;
+using Adawat.Core.Firewall;
 
 namespace Adawat.App;
 
@@ -47,6 +48,8 @@ public static class Tray
         menu.Items.Add(Entry("Welcome Guide", WelcomeWindow.Present, "\uE897"));
         menu.Items.Add(Entry("Sensor values", SensorPopup.Show, "\uE9D9"));
         menu.Items.Add(Entry("Settings", SettingsWindow.Present, "\uE713"));
+        if (!FirewallManager.IsElevated())
+            menu.Items.Add(Entry("Restart as administrator", AppRestart.RestartElevated, "\uE7EF"));
         menu.Items.Add(new Separator());
         menu.Items.Add(Entry("Exit Adawat", () => Application.Current.Shutdown(), "\uE7E8"));
         menu.Opened += (_, _) => closeFloats.IsEnabled = Floats.Any;

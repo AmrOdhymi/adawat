@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Adawat.Core;
@@ -29,9 +28,16 @@ public static class NetworkProgramsWindow
     public static ToolWindow Make()
     {
         var window = new ToolWindow("Network Programs", 900);
+        // The list is live: programs appear and disappear every two seconds. A fixed height with
+        // a scrolling list keeps the window where it opened instead of growing past the screen.
+        var workArea = SystemParameters.WorkArea;
+        window.Width = Math.Min(900, Math.Max(640, workArea.Width - 80));
+        window.Height = Math.Min(820, Math.Max(320, workArea.Height - 80));
+        window.MinHeight = Math.Min(420, window.Height);
+        window.MaxHeight = window.Height;
+        window.SizeToContent = SizeToContent.Manual;
         var all = new List<NetworkProgramInfo>();
         var blocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var filter = "";
         var busy = false;
         var scanning = false;
         var granting = false;
@@ -83,22 +89,7 @@ public static class NetworkProgramsWindow
             Child = adminGrid,
         }.Radius("Theme.RadiusCard");
 
-        // ---- Filter + global blocking toolbar ------------------------------
-        var filterIcon = UI.Icon("\uE721", 12, Theme.Muted);
-        filterIcon.Margin = new Thickness(0, 0, 6, 0);
-        var filterBox = new TextBox
-        {
-            Width = 260, Height = 32, FontSize = 12.5, FontFamily = Theme.Font,
-            Padding = new Thickness(8, 2, 8, 2), VerticalContentAlignment = VerticalAlignment.Center,
-            ToolTip = "Filter by program, path, PID, address, port, or state",
-        };
-        filterBox.SetResourceReference(TextBox.BackgroundProperty, "Theme.Field");
-        filterBox.SetResourceReference(TextBox.ForegroundProperty, "Theme.Ink");
-        filterBox.SetResourceReference(TextBox.BorderBrushProperty, "Theme.LineStrong");
-        var filterGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        filterGroup.Children.Add(filterIcon);
-        filterGroup.Children.Add(filterBox);
-
+        // ---- Global blocking toolbar ---------------------------------------
         var blockingChipText = UI.Text("No blocked apps", 11.5, FontWeights.SemiBold, Theme.Muted);
         var blockingChip = new Border
         {
@@ -113,17 +104,17 @@ public static class NetworkProgramsWindow
         var blockAllButton = UI.DangerButton("Block all connections", () => { }, icon: "\uE72E");
         blockAllButton.ToolTip = "Block every network connection on this computer without exception";
         blockAllButton.Margin = new Thickness(10, 0, 0, 0);
-        var actionButtons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var actionButtons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
         actionButtons.Children.Add(blockingChip);
         actionButtons.Children.Add(blockingToggle);
         actionButtons.Children.Add(blockAllButton);
 
         var toolbar = new Grid { Margin = new Thickness(0, 10, 0, 0) };
-        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        toolbar.Children.Add(filterGroup);
-        Grid.SetColumn(actionButtons, 2);
         toolbar.Children.Add(actionButtons);
 
         // ---- Block-all warning banner --------------------------------------
@@ -176,22 +167,28 @@ public static class NetworkProgramsWindow
         var listPanel = new StackPanel();
         var scroll = new ScrollViewer
         {
-            MaxHeight = 420,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             CanContentScroll = false,
+            VerticalAlignment = VerticalAlignment.Stretch,
             Content = listPanel,
         };
 
-        var root = new StackPanel();
-        root.Children.Add(summaryRow);
-        root.Children.Add(intro);
-        root.Children.Add(adminPanel);
-        root.Children.Add(toolbar);
-        root.Children.Add(blockAllBanner);
-        root.Children.Add(status);
-        root.Children.Add(listHeader);
-        root.Children.Add(scroll);
+        // A star-sized last row lets the list use the remaining window height and scroll inside it.
+        var root = new Grid();
+        for (var row = 0; row < 8; row++)
+            root.RowDefinitions.Add(row == 7
+                ? new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }
+                : new RowDefinition { Height = GridLength.Auto });
+        var bodyRows = new UIElement[]
+        {
+            summaryRow, intro, adminPanel, toolbar, blockAllBanner, status, listHeader, scroll,
+        };
+        for (var row = 0; row < bodyRows.Length; row++)
+        {
+            Grid.SetRow(bodyRows[row], row);
+            root.Children.Add(bodyRows[row]);
+        }
         window.Body = root;
 
         bool AdminReady() => FirewallClient.Connected;
@@ -445,7 +442,7 @@ public static class NetworkProgramsWindow
         }
 
         string Signature() =>
-            $"{filter}\n{busy}\n{granting}\n{blockingEnabled}\n{allBlocked}\n{readable}\n" +
+            $"{busy}\n{granting}\n{blockingEnabled}\n{allBlocked}\n{readable}\n" +
             string.Join("\n", all.Select(p => $"{p.Path}|{p.Name}|{string.Join(",", p.ProcessIds)}|" +
                 string.Join(";", p.Connections.Select(c => $"{c.Protocol},{c.LocalAddress},{c.LocalPort},{c.RemoteAddress},{c.RemotePort},{c.State},{c.ProcessId}")))) +
             "\n" + string.Join("\n", blocked.OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
@@ -459,9 +456,7 @@ public static class NetworkProgramsWindow
             var offset = scroll.VerticalOffset;
             listPanel.Children.Clear();
 
-            var query = filter.Trim();
             var visible = all
-                .Where(p => query.Length == 0 || Matches(p, query))
                 .OrderByDescending(p => p.HasActiveConnection)
                 .ThenByDescending(p => p.CanBlock && blocked.Contains(p.Path))
                 .ThenByDescending(p => p.Connections.Count)
@@ -469,7 +464,7 @@ public static class NetworkProgramsWindow
                 .ToList();
 
             if (visible.Count == 0)
-                listPanel.Children.Add(EmptyCard(query.Length == 0 ? "No programs have network connections right now." : $"No programs match \"{query}\"."));
+                listPanel.Children.Add(EmptyCard("No programs have network connections right now."));
             else
                 foreach (var program in visible) listPanel.Children.Add(BuildRow(program));
 
@@ -703,13 +698,6 @@ public static class NetworkProgramsWindow
             if (result.Success) _ = LoadAsync(false);
         }
 
-        filterBox.TextChanged += (_, _) =>
-        {
-            filter = filterBox.Text ?? "";
-            if (scroll.VerticalOffset > 0) scroll.ScrollToTop();
-            Rebuild();
-        };
-
         window.Leading(UI.Button("Refresh", () => { _ = LoadAsync(true); }, icon: "\uE72C"));
         window.Trailing(UI.Button("Close", window.CloseOnce, primary: true));
 
@@ -734,23 +722,6 @@ public static class NetworkProgramsWindow
         UpdateChrome();
         _ = LoadAsync(false);
         return window;
-    }
-
-    private static bool Matches(NetworkProgramInfo program, string query)
-    {
-        if (program.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
-        if (program.Path.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
-        if (program.ProcessIds.Any(pid => pid.ToString().Contains(query, StringComparison.OrdinalIgnoreCase))) return true;
-        foreach (var connection in program.Connections)
-        {
-            if (connection.LocalDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                connection.RemoteDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                connection.Protocol.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                connection.State.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                connection.RemoteAddress.Contains(query, StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-        return false;
     }
 
     private static bool IsSharedSystemHost(string name) => name.ToLowerInvariant() switch

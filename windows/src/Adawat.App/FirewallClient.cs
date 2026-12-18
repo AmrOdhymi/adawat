@@ -49,10 +49,15 @@ internal static class FirewallClient
     public static async Task<bool> WarmUpAsync(bool interactive)
     {
         if (FirewallManager.IsElevated()) return true;
+        Log.Write($"firewall: warm-up requested (interactive={interactive})");
         await Gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            return await EnsureConnectedAsync(interactive).ConfigureAwait(false);
+            var ok = await EnsureConnectedAsync(interactive).ConfigureAwait(false);
+            Log.Write(ok
+                ? "firewall: helper ready"
+                : $"firewall: helper not ready: {_lastError}");
+            return ok;
         }
         finally
         {
@@ -155,6 +160,7 @@ internal static class FirewallClient
             try
             {
                 var (file, arguments) = HelperCommand(pipeName);
+                Log.Write($"firewall: starting elevated helper '{file} {arguments}'");
                 helper = Process.Start(new ProcessStartInfo
                 {
                     FileName = file,
@@ -163,17 +169,20 @@ internal static class FirewallClient
                     UseShellExecute = true,
                     WorkingDirectory = AppContext.BaseDirectory,
                 });
+                Log.Write($"firewall: elevated helper process started pid={helper?.Id}");
             }
             catch (Win32Exception e) when (e.NativeErrorCode == 1223)
             {
                 _pipeName = null;
                 _lastError = "Administrator approval was cancelled.";
+                Log.Write("firewall: elevated helper start cancelled");
                 return false;
             }
             catch (Exception e)
             {
                 _pipeName = null;
                 _lastError = $"Could not start the elevated firewall helper: {e.Message}";
+                Log.Write($"firewall: elevated helper start failed: {e}");
                 return false;
             }
 
@@ -182,17 +191,23 @@ internal static class FirewallClient
                 var deadline = DateTime.UtcNow + StartTimeout;
                 while (DateTime.UtcNow < deadline)
                 {
-                    if (await TryConnectAsync(pipeName).ConfigureAwait(false)) return true;
+                    if (await TryConnectAsync(pipeName).ConfigureAwait(false))
+                    {
+                        Log.Write("firewall: connected to elevated helper pipe");
+                        return true;
+                    }
                     if (helper is { HasExited: true })
                     {
                         _pipeName = null;
                         _lastError = $"The elevated firewall helper exited before connecting (code {helper.ExitCode}).";
+                        Log.Write($"firewall: elevated helper exited before connecting (code {helper.ExitCode})");
                         return false;
                     }
                     await Task.Delay(250).ConfigureAwait(false);
                 }
                 _pipeName = null;
                 _lastError = "The elevated firewall helper did not connect in time.";
+                Log.Write("firewall: elevated helper connection timed out");
                 return false;
             }
             finally

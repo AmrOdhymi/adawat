@@ -12,6 +12,8 @@ namespace Adawat.App;
 
 public static class Program
 {
+    private const string ElevationRequestEventName = @"Local\Adawat.ElevationRequest";
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -31,14 +33,83 @@ public static class Program
         var restart = args.Any(arg => string.Equals(arg, AppRestart.Argument, StringComparison.OrdinalIgnoreCase));
         using var single = new Mutex(false, SensorHelper.InstanceMutexName);
         // A restarted instance waits briefly for the previous process to release the single-instance mutex.
-        if (!AcquireSingleInstance(single, restart ? TimeSpan.FromSeconds(60) : TimeSpan.Zero)) return 0;
+        var acquired = AcquireSingleInstance(single, restart ? TimeSpan.FromSeconds(60) : TimeSpan.Zero);
+
+        // Windows lets a user choose "Run as administrator" while Adawat is already running in the
+        // tray. Without a handoff that elevated copy would hit the single-instance mutex and exit
+        // silently, so the user would see nothing happen. Ask the running copy to close, wait for
+        // the mutex, and let the elevated copy take over.
+        EventWaitHandle? elevationRequest = null;
+        if (!acquired && !restart && FirewallManager.IsElevated())
+        {
+            var proceed = MessageBox.Show(
+                "Adawat is already running. Close it and restart as administrator?\n\nWindows blocks dragging files from Explorer into an elevated app. Firewall blocking normally works without elevating the whole app by approving the helper once.",
+                "Adawat", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes);
+            if (proceed != MessageBoxResult.Yes)
+            {
+                Log.Write("elevation: user cancelled the running-copy handoff");
+                return 0;
+            }
+            try
+            {
+                elevationRequest = new EventWaitHandle(false, EventResetMode.ManualReset, ElevationRequestEventName);
+                for (var attempt = 0; attempt < 40 && !acquired; attempt++)
+                {
+                    elevationRequest.Set();
+                    acquired = AcquireSingleInstance(single, TimeSpan.FromMilliseconds(500));
+                }
+                Log.Write(acquired
+                    ? "elevation: running copy handed over to the elevated instance"
+                    : "elevation: running copy did not exit in time");
+            }
+            catch (Exception e)
+            {
+                Log.Write($"elevation: handoff failed: {e.Message}");
+            }
+        }
+
+        if (!acquired)
+        {
+            if (elevationRequest is not null)
+            {
+                try { elevationRequest.Reset(); } catch (Exception) { }
+                elevationRequest.Dispose();
+            }
+            if (!restart && FirewallManager.IsElevated())
+                MessageBox.Show(
+                    "Adawat is already running. Close it from the tray, then try running as administrator again.",
+                    "Adawat", MessageBoxButton.OK, MessageBoxImage.Information);
+            return 0;
+        }
+
         try
         {
+            // Clear a request left by an earlier attempt; then let a new elevated copy ask this
+            // instance to close. Registering before Run() also catches a request that arrived
+            // while the window was starting.
+            elevationRequest ??= new EventWaitHandle(false, EventResetMode.ManualReset, ElevationRequestEventName);
+            elevationRequest.Reset();
             var main = new AdawatApp();
-            return main.Run();
+            var registration = ThreadPool.RegisterWaitForSingleObject(
+                elevationRequest,
+                (_, _) =>
+                {
+                    try { main.Dispatcher.BeginInvoke(new Action(() => main.Shutdown())); }
+                    catch (Exception) { }
+                },
+                null, Timeout.Infinite, executeOnlyOnce: true);
+            try
+            {
+                return main.Run();
+            }
+            finally
+            {
+                registration.Unregister(null);
+            }
         }
         finally
         {
+            elevationRequest?.Dispose();
             try { single.ReleaseMutex(); } catch (ApplicationException) { }
         }
     }
@@ -81,11 +152,17 @@ public static class Program
 
         try
         {
+            Log.Write($"firewall helper: server starting (elevated={FirewallManager.IsElevated()}) pipe={args[1]}");
             using var server = CreateFirewallPipe(args[1]);
 
             // If the UI never connects (for example the user closes Adawat while UAC is pending),
             // do not leave an elevated process waiting forever.
-            if (!server.WaitForConnectionAsync().Wait(TimeSpan.FromSeconds(30))) return 0;
+            if (!server.WaitForConnectionAsync().Wait(TimeSpan.FromSeconds(30)))
+            {
+                Log.Write("firewall helper: no UI connected within 30 seconds");
+                return 0;
+            }
+            Log.Write("firewall helper: UI connected");
 
             using var reader = new StreamReader(server, new UTF8Encoding(false), false, 4096, leaveOpen: true);
             using var writer = new StreamWriter(server, new UTF8Encoding(false), 4096, leaveOpen: true)
@@ -117,10 +194,12 @@ public static class Program
                 }
                 writer.WriteLine(JsonSerializer.Serialize(response, FirewallManager.LineJson));
             }
+            Log.Write("firewall helper: server stopped");
             return 0;
         }
         catch (Exception e)
         {
+            Log.Write($"firewall helper: server failed: {e}");
             Console.Error.WriteLine(e);
             return 1;
         }
@@ -227,10 +306,12 @@ public sealed class AdawatApp : Application
         Theme.ApplyFromSettings();
         UI.InstallThemeResources();
         // Ask for administrator rights once at startup and keep the short-lived helper alive for
-        // the whole session, so blocking a program never asks for UAC again. Tests and snapshots
-        // use their own profile and skip this prompt.
+        // the whole session, so blocking a program never asks for UAC again. Run it on the UI
+        // dispatcher once startup is idle so the consent prompt has a foreground owner. Tests and
+        // snapshots use their own profile and skip this prompt.
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ADAWAT_PROFILE_DIR")))
-            _ = Task.Run(() => FirewallClient.WarmUpAsync(interactive: true));
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+                new Action(() => _ = FirewallClient.WarmUpAsync(interactive: true)));
         NetworkMonitor.Start();
         SystemMonitor.Start();
         SensorHelper.StartIfEnabled();
