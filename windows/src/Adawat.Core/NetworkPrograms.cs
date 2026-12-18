@@ -277,7 +277,7 @@ public static class NetworkProgramScanner
         _ => $"State {state}",
     };
 
-    private static (string Name, string Path) DescribeProcess(int pid)
+    internal static (string Name, string Path) DescribeProcess(int pid)
     {
         if (pid <= 0) return ("System Idle Process", "");
         var path = "";

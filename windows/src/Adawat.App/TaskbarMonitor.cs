@@ -250,6 +250,36 @@ public static class TaskbarMonitor
         return frame;
     }
 
+    /// <summary>The network hover panel with live rates and top programs, detached for snapshot inspection.</summary>
+    internal static FrameworkElement? PreviewNetworkPanel()
+    {
+        SystemMonitor.Start();
+        var started = !NetworkMonitor.IsRunning;
+        if (started)
+        {
+            NetworkMonitor.SetFastSampling(true);
+            NetworkMonitor.Start();
+            // One baseline tick, then one delta tick so the panel shows live program rows.
+            Snapshots.Pump(TimeSpan.FromSeconds(1.6));
+        }
+        var view = new TaskbarMonitorView { Height = BarHeight };
+        view.Configure();
+        view.Update();
+        view.Fit(MaxStripDip);
+        var panel = view.DetachNetworkPanel();
+        view.Stop();
+        if (started)
+        {
+            NetworkMonitor.SetFastSampling(false);
+            NetworkMonitor.Stop();
+        }
+        if (panel is null) return null;
+        panel.Effect = null;
+        var frame = new Border { Padding = new Thickness(16), Child = panel };
+        frame.SetResourceReference(Border.BackgroundProperty, "Theme.Bg");
+        return frame;
+    }
+
     private static void StartWatch()
     {
         if (_watch is not null) return;

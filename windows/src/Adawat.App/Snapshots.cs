@@ -53,6 +53,7 @@ public static class Snapshots
             else if (name == "taskbar-glyph-scrolled") element = TaskbarMonitor.Preview(Core.TaskbarLayout.GlyphPills, 0.55);
             else if (name == "taskbar-focus") element = TaskbarMonitor.Preview(Core.TaskbarLayout.SmartFocus);
             else if (name == "taskbar-focus-panel") element = TaskbarMonitor.PreviewFocusPanel();
+            else if (name == "taskbar-network-panel") element = TaskbarMonitor.PreviewNetworkPanel();
             else if (name == "sensor-popup") element = SensorPopup.Preview();
             else if (name == "live-box") element = LiveTranslateBoxWindow.Preview();
             else if (name == "region-translation") element = RegionTranslateWindow.Preview();

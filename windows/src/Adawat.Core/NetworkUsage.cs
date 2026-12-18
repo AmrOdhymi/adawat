@@ -157,6 +157,7 @@ public static class NetworkMonitor
         _timer = null;
         timer?.Dispose();
         Save();
+        NetworkProcessMonitor.Reset();
     }
 
     /// <summary>Totals for one adapter over an inclusive range of local days.</summary>
@@ -304,6 +305,7 @@ public static class NetworkMonitor
             // Writing the file is deliberately outside Gate: while it runs, the window must still
             // be able to read its totals without waiting for the disk.
             if (due) Save();
+            NetworkProcessMonitor.Sample();
             Sampled?.Invoke();
         }
         catch (Exception e)

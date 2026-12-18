@@ -34,6 +34,8 @@ internal sealed class TaskbarMonitorView : Grid
     private const double FocusBaseWidth = 64;
     private const double SensorMinWidth = 56;     // narrowest useful scroll viewport for sensors
     private const double NetworkCompactChrome = 27; // border 2 + padding 12 + child margin 2 + arrow 7 + gap 4
+    private const double NetworkPanelWidth = 304;
+    private const int NetworkTopCount = 3;
 
     private static readonly string[] SensorLabels = ["CPU", "RAM", "GPU", "FPS", "DISK"];
     private static readonly string[] SensorIcons = ["cpu", "ram", "gpu", "fps", "disk"];
@@ -82,6 +84,23 @@ internal sealed class TaskbarMonitorView : Grid
     private Border _networkPill = null!;
     private TextBlock _netUp = null!;
     private TextBlock _netDown = null!;
+    private Popup? _networkPopup;
+    private Border? _networkPanel;
+    private TextBlock? _networkAdapter;
+    private TextBlock? _networkDown;
+    private TextBlock? _networkUp;
+    private TextBlock? _networkTodayDown;
+    private TextBlock? _networkTodayUp;
+    private TextBlock? _networkEmpty;
+    private readonly Border?[] _networkProgramRows = new Border?[NetworkTopCount];
+    private readonly Image?[] _networkProgramIcons = new Image?[NetworkTopCount];
+    private readonly TextBlock?[] _networkProgramFallbacks = new TextBlock?[NetworkTopCount];
+    private readonly TextBlock?[] _networkProgramNames = new TextBlock?[NetworkTopCount];
+    private readonly TextBlock?[] _networkProgramDown = new TextBlock?[NetworkTopCount];
+    private readonly TextBlock?[] _networkProgramUp = new TextBlock?[NetworkTopCount];
+    private readonly string?[] _networkProgramPaths = new string?[NetworkTopCount];
+    private readonly DispatcherTimer _networkOpenTimer;
+    private readonly DispatcherTimer _networkCloseTimer;
 
     private Border _musicPill = null!;
     private TextBlock _playGlyph = null!;
@@ -184,6 +203,23 @@ internal sealed class TaskbarMonitorView : Grid
             CloseFocusPanel();
         };
 
+        // The hover panel deliberately answers faster than a native tooltip: a short intent delay
+        // avoids flicker while moving across the strip, and a slightly longer close grace lets the
+        // pointer travel from the capsule into the popup.
+        _networkOpenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
+        _networkOpenTimer.Tick += (_, _) =>
+        {
+            _networkOpenTimer.Stop();
+            if (_networkPill.IsMouseOver || _networkPanel?.IsMouseOver == true) ShowNetworkPopup();
+        };
+        _networkCloseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
+        _networkCloseTimer.Tick += (_, _) =>
+        {
+            _networkCloseTimer.Stop();
+            if (_networkPill.IsMouseOver || _networkPanel?.IsMouseOver == true) return;
+            CloseNetworkPopup();
+        };
+
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _timer.Tick += (_, _) => Update();
 
@@ -206,6 +242,9 @@ internal sealed class TaskbarMonitorView : Grid
         _timer.Stop();
         _focusCloseTimer.Stop();
         CloseFocusPanel();
+        _networkOpenTimer.Stop();
+        _networkCloseTimer.Stop();
+        CloseNetworkPopup();
         if (!_subscribed) return;
         _subscribed = false;
         MusicLibrary.Changed -= UpdateMusic;
@@ -217,6 +256,31 @@ internal sealed class TaskbarMonitorView : Grid
     {
         CloseFocusPanel();
         _focusCloseTimer.Stop();
+        _networkOpenTimer.Stop();
+        _networkCloseTimer.Stop();
+        CloseNetworkPopup();
+        if (_networkPopup is not null)
+        {
+            _networkPopup.Child = null;
+            _networkPopup = null;
+        }
+        _networkPanel = null;
+        _networkAdapter = null;
+        _networkDown = null;
+        _networkUp = null;
+        _networkTodayDown = null;
+        _networkTodayUp = null;
+        _networkEmpty = null;
+        for (var i = 0; i < NetworkTopCount; i++)
+        {
+            _networkProgramRows[i] = null;
+            _networkProgramIcons[i] = null;
+            _networkProgramFallbacks[i] = null;
+            _networkProgramNames[i] = null;
+            _networkProgramDown[i] = null;
+            _networkProgramUp[i] = null;
+            _networkProgramPaths[i] = null;
+        }
         if (_focusPopup is not null)
         {
             _focusPopup.IsOpen = false;
@@ -324,7 +388,18 @@ internal sealed class TaskbarMonitorView : Grid
         _networkPill.Child = new Grid { Margin = new Thickness(1, 1, 1, 1), Children = { networkRows } };
         _networkPill.Padding = new Thickness(6, 0, 6, 0);
         _networkPill.Cursor = Cursors.Hand;
-        _networkPill.MouseLeftButtonUp += (_, e) => { NetworkWindow.Present(); e.Handled = true; };
+        _networkPill.MouseLeftButtonUp += (_, e) => { CloseNetworkPopup(); NetworkWindow.Present(); e.Handled = true; };
+        _networkPill.MouseEnter += (_, _) =>
+        {
+            _networkCloseTimer.Stop();
+            _networkOpenTimer.Stop();
+            _networkOpenTimer.Start();
+        };
+        _networkPill.MouseLeave += (_, _) =>
+        {
+            _networkOpenTimer.Stop();
+            ScheduleNetworkPopupClose();
+        };
         _networkWidget = new Widget
         {
             Element = _networkPill,
@@ -333,6 +408,304 @@ internal sealed class TaskbarMonitorView : Grid
         };
         _widgets.Add(_networkWidget);
         _row.Children.Add(_networkPill);
+        BuildNetworkPanel();
+    }
+
+    /// <summary>A rich hover panel rather than the native text tooltip: live adapter totals plus top programs.</summary>
+    private void BuildNetworkPanel()
+    {
+        var panel = new Border
+        {
+            Width = NetworkPanelWidth,
+            Padding = new Thickness(14, 13, 14, 11),
+            BorderThickness = new Thickness(1),
+            Effect = new DropShadowEffect { BlurRadius = 30, ShadowDepth = 8, Direction = 270, Opacity = 0.3, Color = Colors.Black },
+        };
+        panel.SetResourceReference(Border.BackgroundProperty, "Theme.Surface");
+        panel.SetResourceReference(Border.BorderBrushProperty, "Theme.LineStrong");
+        panel.SetResourceReference(Border.CornerRadiusProperty, "Theme.RadiusMedium");
+        panel.MouseEnter += (_, _) =>
+        {
+            _networkOpenTimer.Stop();
+            _networkCloseTimer.Stop();
+        };
+        panel.MouseLeave += (_, _) => ScheduleNetworkPopupClose();
+
+        var stack = new StackPanel();
+
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var title = MutedText(9.5);
+        title.Text = "NETWORK MONITOR";
+        title.FontWeight = FontWeights.SemiBold;
+        title.Margin = new Thickness(2, 0, 2, 0);
+        header.Children.Add(title);
+
+        var live = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var liveDot = new Ellipse { Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 0) };
+        liveDot.SetResourceReference(Shape.FillProperty, "Theme.Ok");
+        var liveText = MutedText(8.5);
+        liveText.Text = "LIVE";
+        liveText.FontWeight = FontWeights.SemiBold;
+        live.Children.Add(liveDot);
+        live.Children.Add(liveText);
+        Grid.SetColumn(live, 1);
+        header.Children.Add(live);
+        stack.Children.Add(header);
+
+        _networkAdapter = ValueText(14.5);
+        _networkAdapter.Text = "No network adapter";
+        _networkAdapter.TextTrimming = TextTrimming.CharacterEllipsis;
+        _networkAdapter.Margin = new Thickness(2, 4, 2, 10);
+        stack.Children.Add(_networkAdapter);
+
+        Border RateCard(string label, bool up, out TextBlock value)
+        {
+            var captionRow = new StackPanel { Orientation = Orientation.Horizontal };
+            captionRow.Children.Add(Arrow(up));
+            var caption = MutedText(8.5);
+            caption.Text = label;
+            caption.FontWeight = FontWeights.SemiBold;
+            captionRow.Children.Add(caption);
+            value = ValueText(15);
+            value.Text = "0 B/s";
+            value.Margin = new Thickness(0, 4, 0, 0);
+            var content = new StackPanel();
+            content.Children.Add(captionRow);
+            content.Children.Add(value);
+            var card = new Border { Padding = new Thickness(10, 8, 10, 8), BorderThickness = new Thickness(1), Child = content };
+            card.SetResourceReference(Border.BackgroundProperty, "Theme.Surface2");
+            card.SetResourceReference(Border.BorderBrushProperty, "Theme.Line");
+            card.SetResourceReference(Border.CornerRadiusProperty, "Theme.RadiusSmall");
+            return card;
+        }
+
+        var rates = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        rates.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        rates.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var downCard = RateCard("DOWNLOAD", false, out var downValue);
+        downCard.Margin = new Thickness(0, 0, 4, 0);
+        _networkDown = downValue;
+        var upCard = RateCard("UPLOAD", true, out var upValue);
+        upCard.Margin = new Thickness(4, 0, 0, 0);
+        _networkUp = upValue;
+        rates.Children.Add(downCard);
+        Grid.SetColumn(upCard, 1);
+        rates.Children.Add(upCard);
+        stack.Children.Add(rates);
+
+        _networkTodayDown = ValueText(11.5);
+        _networkTodayUp = ValueText(11.5);
+        var todayLabel = MutedText(8.5);
+        todayLabel.Text = "TODAY";
+        todayLabel.FontWeight = FontWeights.SemiBold;
+        var todayDown = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        todayDown.Children.Add(Arrow(false));
+        todayDown.Children.Add(_networkTodayDown);
+        var todayUp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+        todayUp.Children.Add(Arrow(true));
+        todayUp.Children.Add(_networkTodayUp);
+        var todayGrid = new Grid();
+        todayGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        todayGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        todayGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        todayGrid.Children.Add(todayLabel);
+        Grid.SetColumn(todayDown, 1);
+        todayGrid.Children.Add(todayDown);
+        Grid.SetColumn(todayUp, 2);
+        todayGrid.Children.Add(todayUp);
+        var todayStrip = new Border { Padding = new Thickness(10, 7, 10, 7), BorderThickness = new Thickness(1), Child = todayGrid };
+        todayStrip.SetResourceReference(Border.BackgroundProperty, "Theme.Surface2");
+        todayStrip.SetResourceReference(Border.BorderBrushProperty, "Theme.Line");
+        todayStrip.SetResourceReference(Border.CornerRadiusProperty, "Theme.RadiusSmall");
+        stack.Children.Add(todayStrip);
+
+        var separator = new Border { Height = 1, Margin = new Thickness(0, 10, 0, 10) };
+        separator.SetResourceReference(Border.BackgroundProperty, "Theme.Line");
+        stack.Children.Add(separator);
+
+        var topHeader = MutedText(9.5);
+        topHeader.Text = "TOP PROGRAMS";
+        topHeader.FontWeight = FontWeights.SemiBold;
+        topHeader.Margin = new Thickness(2, 0, 2, 6);
+        stack.Children.Add(topHeader);
+
+        var programs = new StackPanel();
+        for (var i = 0; i < NetworkTopCount; i++)
+        {
+            var iconImage = new Image { Width = 18, Height = 18, Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
+            RenderOptions.SetBitmapScalingMode(iconImage, BitmapScalingMode.HighQuality);
+            var fallback = new TextBlock
+            {
+                Text = "\uE774",
+                FontFamily = Theme.Icons,
+                FontSize = 13,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            fallback.SetResourceReference(TextBlock.ForegroundProperty, "Theme.Accent");
+            var iconHost = new Grid();
+            iconHost.Children.Add(fallback);
+            iconHost.Children.Add(iconImage);
+            var tile = new Border
+            {
+                Width = 28,
+                Height = 28,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 9, 0),
+                Child = iconHost,
+            };
+            tile.SetResourceReference(Border.BackgroundProperty, "Theme.Field");
+            tile.SetResourceReference(Border.CornerRadiusProperty, "Theme.RadiusSmall");
+
+            var name = ValueText(12);
+            name.TextTrimming = TextTrimming.CharacterEllipsis;
+            name.VerticalAlignment = VerticalAlignment.Center;
+            name.Margin = new Thickness(0, 0, 8, 0);
+
+            var downText = ValueText(9.5);
+            downText.HorizontalAlignment = HorizontalAlignment.Right;
+            var upText = ValueText(9.5);
+            upText.HorizontalAlignment = HorizontalAlignment.Right;
+            var downRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            downRow.Children.Add(Arrow(false));
+            downRow.Children.Add(downText);
+            var upRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            upRow.Children.Add(Arrow(true));
+            upRow.Children.Add(upText);
+            var rateColumn = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
+            rateColumn.Children.Add(downRow);
+            rateColumn.Children.Add(upRow);
+
+            var rowGrid = new Grid();
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            rowGrid.Children.Add(tile);
+            Grid.SetColumn(name, 1);
+            rowGrid.Children.Add(name);
+            Grid.SetColumn(rateColumn, 2);
+            rowGrid.Children.Add(rateColumn);
+
+            var row = new Border
+            {
+                Padding = new Thickness(8, 6, 9, 6),
+                Margin = new Thickness(0, 0, 0, 4),
+                BorderThickness = new Thickness(1),
+                Visibility = Visibility.Collapsed,
+                Child = rowGrid,
+            };
+            row.SetResourceReference(Border.BackgroundProperty, "Theme.Surface2");
+            row.SetResourceReference(Border.BorderBrushProperty, "Theme.Line");
+            row.SetResourceReference(Border.CornerRadiusProperty, "Theme.RadiusSmall");
+            _networkProgramRows[i] = row;
+            _networkProgramIcons[i] = iconImage;
+            _networkProgramFallbacks[i] = fallback;
+            _networkProgramNames[i] = name;
+            _networkProgramDown[i] = downText;
+            _networkProgramUp[i] = upText;
+            programs.Children.Add(row);
+        }
+        _networkEmpty = MutedText(11.5);
+        _networkEmpty.Text = "Measuring live traffic...";
+        _networkEmpty.HorizontalAlignment = HorizontalAlignment.Center;
+        _networkEmpty.Margin = new Thickness(0, 16, 0, 16);
+        programs.Children.Add(_networkEmpty);
+        stack.Children.Add(programs);
+
+        var footerText = MutedText(10);
+        footerText.Text = "Open Network details";
+        var footerChevron = new TextBlock
+        {
+            Text = "\uE76C",
+            FontFamily = Theme.Icons,
+            FontSize = 10,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        footerChevron.SetResourceReference(TextBlock.ForegroundProperty, "Theme.Accent");
+        var footerGrid = new Grid();
+        footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footerGrid.Children.Add(footerText);
+        Grid.SetColumn(footerChevron, 1);
+        footerGrid.Children.Add(footerChevron);
+        var footer = new Border
+        {
+            Padding = new Thickness(4, 6, 4, 5),
+            Margin = new Thickness(0, 4, 0, 0),
+            Background = Brushes.Transparent,
+            Cursor = Cursors.Hand,
+            Child = footerGrid,
+            ToolTip = "Open the full Network window",
+        };
+        footer.SetResourceReference(Border.CornerRadiusProperty, "Theme.RadiusSmall");
+        footer.MouseEnter += (_, _) => footer.SetResourceReference(Border.BackgroundProperty, "Theme.AccentSoft");
+        footer.MouseLeave += (_, _) => footer.Background = Brushes.Transparent;
+        footer.MouseLeftButtonUp += (_, e) =>
+        {
+            CloseNetworkPopup();
+            NetworkWindow.Present();
+            e.Handled = true;
+        };
+        stack.Children.Add(footer);
+
+        panel.Child = stack;
+        _networkPanel = panel;
+        _networkPopup = new Popup
+        {
+            PlacementTarget = _networkPill,
+            Placement = PlacementMode.Top,
+            VerticalOffset = -10,
+            AllowsTransparency = true,
+            StaysOpen = true,
+            Focusable = false,
+            PopupAnimation = PopupAnimation.None,
+            Child = panel,
+        };
+    }
+
+    private void ShowNetworkPopup()
+    {
+        if (_networkPill.Visibility != Visibility.Visible || _networkPopup is null || _networkPanel is null) return;
+        UpdateNetworkPopup();
+        if (_networkPill.ActualWidth > 0)
+            _networkPopup.HorizontalOffset = (_networkPill.ActualWidth - _networkPanel.Width) / 2;
+        _networkPopup.IsOpen = true;
+    }
+
+    private void ScheduleNetworkPopupClose()
+    {
+        if (_networkPopup?.IsOpen != true) return;
+        _networkCloseTimer.Stop();
+        _networkCloseTimer.Start();
+    }
+
+    private void CloseNetworkPopup()
+    {
+        _networkOpenTimer.Stop();
+        _networkCloseTimer.Stop();
+        if (_networkPopup is not null) _networkPopup.IsOpen = false;
+    }
+
+    internal Border? DetachNetworkPanel()
+    {
+        _networkOpenTimer.Stop();
+        _networkCloseTimer.Stop();
+        CloseNetworkPopup();
+        var panel = _networkPanel;
+        if (_networkPopup is not null)
+        {
+            _networkPopup.Child = null;
+            _networkPopup = null;
+        }
+        _networkPanel = null;
+        return panel;
     }
 
     private void BuildMusic()
@@ -1175,16 +1548,69 @@ internal sealed class TaskbarMonitorView : Grid
         var (down, up) = selected is null ? default : NetworkMonitor.LiveRate(selected.Id);
         _netUp.Text = NetworkFormat.CompactRate(up, settings.TaskbarRateUnit, settings.TaskbarByteBase);
         _netDown.Text = NetworkFormat.CompactRate(down, settings.TaskbarRateUnit, settings.TaskbarByteBase);
+        UpdateNetworkPopup();
+    }
 
-        if (selected is null)
+    private void UpdateNetworkPopup()
+    {
+        if (_networkPanel is null) return;
+        var settings = Settings.Current;
+        var selected = NetworkMonitor.Selected();
+        var (down, up) = selected is null ? default : NetworkMonitor.LiveRate(selected.Id);
+        var today = selected is null ? default : NetworkMonitor.UsageFor(selected.Id, DateTime.Today, DateTime.Today);
+
+        if (_networkAdapter is not null)
         {
-            _networkPill.ToolTip = "No network adapter";
+            _networkAdapter.Text = selected?.Name ?? "No network adapter";
+            _networkAdapter.ToolTip = selected is null || string.IsNullOrWhiteSpace(selected.Description)
+                ? null
+                : $"{selected.Name}\n{selected.Description}";
         }
-        else
+        if (_networkDown is not null)
+            _networkDown.Text = NetworkFormat.Rate(down, settings.TaskbarRateUnit, settings.TaskbarByteBase);
+        if (_networkUp is not null)
+            _networkUp.Text = NetworkFormat.Rate(up, settings.TaskbarRateUnit, settings.TaskbarByteBase);
+        if (_networkTodayDown is not null)
+            _networkTodayDown.Text = NetworkFormat.Bytes(today.Down, settings.TaskbarByteBase);
+        if (_networkTodayUp is not null)
+            _networkTodayUp.Text = NetworkFormat.Bytes(today.Up, settings.TaskbarByteBase);
+
+        var snapshot = NetworkProcessMonitor.Snapshot(NetworkTopCount);
+        for (var i = 0; i < NetworkTopCount; i++)
         {
-            var today = NetworkMonitor.UsageFor(selected.Id, DateTime.Today, DateTime.Today);
-            _networkPill.ToolTip =
-                $"{selected.Name}\nDownload  {NetworkFormat.Rate(down, settings.TaskbarRateUnit, settings.TaskbarByteBase)}\nUpload  {NetworkFormat.Rate(up, settings.TaskbarRateUnit, settings.TaskbarByteBase)}\nToday  ↓ {NetworkFormat.Bytes(today.Down, settings.TaskbarByteBase)}  ↑ {NetworkFormat.Bytes(today.Up, settings.TaskbarByteBase)}";
+            var row = _networkProgramRows[i];
+            if (row is null) continue;
+            if (i >= snapshot.Top.Count)
+            {
+                row.Visibility = Visibility.Collapsed;
+                continue;
+            }
+
+            var program = snapshot.Top[i];
+            row.Visibility = Visibility.Visible;
+            row.ToolTip = string.IsNullOrWhiteSpace(program.Path) ? program.Name : program.Path;
+            if (_networkProgramNames[i] is { } name) name.Text = program.Name;
+            if (_networkProgramDown[i] is { } programDown)
+                programDown.Text = NetworkFormat.Rate(program.Down, settings.TaskbarRateUnit, settings.TaskbarByteBase);
+            if (_networkProgramUp[i] is { } programUp)
+                programUp.Text = NetworkFormat.Rate(program.Up, settings.TaskbarRateUnit, settings.TaskbarByteBase);
+
+            if (string.Equals(_networkProgramPaths[i], program.Path, StringComparison.OrdinalIgnoreCase)) continue;
+            _networkProgramPaths[i] = program.Path;
+            var icon = ProgramIcon.Get(program.Path, 32);
+            if (_networkProgramIcons[i] is { } image)
+            {
+                image.Source = icon;
+                image.Visibility = icon is null ? Visibility.Collapsed : Visibility.Visible;
+            }
+            if (_networkProgramFallbacks[i] is { } fallback)
+                fallback.Visibility = icon is null ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        if (_networkEmpty is not null)
+        {
+            _networkEmpty.Visibility = snapshot.Top.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            _networkEmpty.Text = snapshot.Ready ? "No active internet traffic right now" : "Measuring live traffic...";
         }
     }
 
