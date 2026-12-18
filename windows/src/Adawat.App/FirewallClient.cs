@@ -27,24 +27,19 @@ internal static class FirewallClient
     private static volatile bool _connected;
     private static volatile bool _warmingUp;
     private static volatile string _lastError = "";
-    private static volatile bool _warmUpTried;
+    private static volatile string _lastConnectError = "";
 
     /// <summary>True when firewall changes can run now, either directly or through the helper.</summary>
     public static bool Connected => FirewallManager.IsElevated() || IsPipeAlive();
 
-    /// <summary>True while the app is waiting for the startup or Grant access UAC prompt.</summary>
+    /// <summary>True while the app is waiting for the Grant access UAC prompt.</summary>
     public static bool WarmingUp => _warmingUp;
-
-    /// <summary>True when Adawat itself is running with administrator rights.</summary>
-    public static bool Elevated => FirewallManager.IsElevated();
 
     public static string LastError => _lastError;
 
-    public static bool WarmUpTried => _warmUpTried;
-
     /// <summary>
-    /// Connects to an existing helper or starts the elevated helper. Called once from app startup
-    /// and from the explicit "Grant access" button when the user cancelled the first prompt.
+    /// Connects to an existing helper or starts the elevated helper. Called by the "Grant access"
+    /// button and keeps the helper alive for the rest of the session.
     /// </summary>
     public static async Task<bool> WarmUpAsync(bool interactive)
     {
@@ -141,7 +136,6 @@ internal static class FirewallClient
         Disconnect();
         if (_pipeName is not null && await TryConnectAsync(_pipeName).ConfigureAwait(false)) return true;
         Disconnect();
-        _warmUpTried = true;
 
         if (!interactive)
         {
@@ -154,6 +148,7 @@ internal static class FirewallClient
         try
         {
             _lastError = "";
+            _lastConnectError = "";
             Process? helper = null;
             var pipeName = NewPipeName();
             _pipeName = pipeName;
@@ -199,15 +194,17 @@ internal static class FirewallClient
                     if (helper is { HasExited: true })
                     {
                         _pipeName = null;
-                        _lastError = $"The elevated firewall helper exited before connecting (code {helper.ExitCode}).";
-                        Log.Write($"firewall: elevated helper exited before connecting (code {helper.ExitCode})");
+                        var detail = string.IsNullOrWhiteSpace(_lastConnectError) ? "" : $" Last error: {_lastConnectError}";
+                        _lastError = $"The elevated firewall helper exited before connecting (code {helper.ExitCode}).{detail}";
+                        Log.Write($"firewall: elevated helper exited before connecting (code {helper.ExitCode}){detail}");
                         return false;
                     }
                     await Task.Delay(250).ConfigureAwait(false);
                 }
                 _pipeName = null;
-                _lastError = "The elevated firewall helper did not connect in time.";
-                Log.Write("firewall: elevated helper connection timed out");
+                var timeoutDetail = string.IsNullOrWhiteSpace(_lastConnectError) ? "" : $" Last error: {_lastConnectError}";
+                _lastError = $"The elevated firewall helper did not connect in time.{timeoutDetail}";
+                Log.Write($"firewall: elevated helper connection timed out{timeoutDetail}");
                 return false;
             }
             finally
@@ -254,10 +251,12 @@ internal static class FirewallClient
             _writer = writer;
             _connected = true;
             _lastError = "";
+            _lastConnectError = "";
             return true;
         }
-        catch (Exception)
+        catch (Exception e)
         {
+            _lastConnectError = e.Message;
             try { pipe?.Dispose(); } catch { }
             return false;
         }

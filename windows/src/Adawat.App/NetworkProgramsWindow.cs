@@ -9,8 +9,9 @@ namespace Adawat.App;
 
 /// <summary>
 /// A NetLimiter-style firewall view of programs that own TCP/UDP endpoints. Listing needs no
-/// elevation; an elevated helper started once at app startup applies per-program and global
-/// Windows Firewall block rules, resets existing IPv4 TCP connections, and keeps the UI responsive.
+/// elevation; an elevated helper started from the Grant access button applies per-program and
+/// global Windows Firewall block rules, resets existing IPv4 TCP connections, and keeps the UI
+/// responsive. Adawat itself stays unelevated so drag and drop from Explorer keeps working.
 /// </summary>
 public static class NetworkProgramsWindow
 {
@@ -69,9 +70,9 @@ public static class NetworkProgramsWindow
             Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = Theme.Muted,
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0),
         };
-        var adminText = UI.Text("Administrator helper is starting...", 12, FontWeights.Medium, Theme.Ink);
+        var adminText = UI.Text("Administrator access is needed to change firewall rules.", 12, FontWeights.Medium, Theme.Ink);
         adminText.TextTrimming = TextTrimming.CharacterEllipsis;
-        adminText.ToolTip = "Adawat asks for administrator approval once per session and keeps a helper ready for firewall changes.";
+        adminText.ToolTip = "Press Grant access to approve administrator rights once for this session and keep a helper ready for firewall changes.";
         var grantButton = UI.Button("Grant access", () => { }, icon: "\uE72E");
         grantButton.ToolTip = "Approve administrator rights once for this session so blocking controls apply without more prompts";
         var adminGrid = new Grid();

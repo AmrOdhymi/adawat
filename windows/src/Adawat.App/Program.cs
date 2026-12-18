@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
@@ -7,13 +9,12 @@ using System.Windows.Markup;
 using Adawat.App.Wheel;
 using Adawat.Core;
 using Adawat.Core.Firewall;
+using Microsoft.Win32.SafeHandles;
 
 namespace Adawat.App;
 
 public static class Program
 {
-    private const string ElevationRequestEventName = @"Local\Adawat.ElevationRequest";
-
     [STAThread]
     public static int Main(string[] args)
     {
@@ -33,83 +34,14 @@ public static class Program
         var restart = args.Any(arg => string.Equals(arg, AppRestart.Argument, StringComparison.OrdinalIgnoreCase));
         using var single = new Mutex(false, SensorHelper.InstanceMutexName);
         // A restarted instance waits briefly for the previous process to release the single-instance mutex.
-        var acquired = AcquireSingleInstance(single, restart ? TimeSpan.FromSeconds(60) : TimeSpan.Zero);
-
-        // Windows lets a user choose "Run as administrator" while Adawat is already running in the
-        // tray. Without a handoff that elevated copy would hit the single-instance mutex and exit
-        // silently, so the user would see nothing happen. Ask the running copy to close, wait for
-        // the mutex, and let the elevated copy take over.
-        EventWaitHandle? elevationRequest = null;
-        if (!acquired && !restart && FirewallManager.IsElevated())
-        {
-            var proceed = MessageBox.Show(
-                "Adawat is already running. Close it and restart as administrator?\n\nWindows blocks dragging files from Explorer into an elevated app. Firewall blocking normally works without elevating the whole app by approving the helper once.",
-                "Adawat", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes);
-            if (proceed != MessageBoxResult.Yes)
-            {
-                Log.Write("elevation: user cancelled the running-copy handoff");
-                return 0;
-            }
-            try
-            {
-                elevationRequest = new EventWaitHandle(false, EventResetMode.ManualReset, ElevationRequestEventName);
-                for (var attempt = 0; attempt < 40 && !acquired; attempt++)
-                {
-                    elevationRequest.Set();
-                    acquired = AcquireSingleInstance(single, TimeSpan.FromMilliseconds(500));
-                }
-                Log.Write(acquired
-                    ? "elevation: running copy handed over to the elevated instance"
-                    : "elevation: running copy did not exit in time");
-            }
-            catch (Exception e)
-            {
-                Log.Write($"elevation: handoff failed: {e.Message}");
-            }
-        }
-
-        if (!acquired)
-        {
-            if (elevationRequest is not null)
-            {
-                try { elevationRequest.Reset(); } catch (Exception) { }
-                elevationRequest.Dispose();
-            }
-            if (!restart && FirewallManager.IsElevated())
-                MessageBox.Show(
-                    "Adawat is already running. Close it from the tray, then try running as administrator again.",
-                    "Adawat", MessageBoxButton.OK, MessageBoxImage.Information);
-            return 0;
-        }
-
+        if (!AcquireSingleInstance(single, restart ? TimeSpan.FromSeconds(60) : TimeSpan.Zero)) return 0;
         try
         {
-            // Clear a request left by an earlier attempt; then let a new elevated copy ask this
-            // instance to close. Registering before Run() also catches a request that arrived
-            // while the window was starting.
-            elevationRequest ??= new EventWaitHandle(false, EventResetMode.ManualReset, ElevationRequestEventName);
-            elevationRequest.Reset();
             var main = new AdawatApp();
-            var registration = ThreadPool.RegisterWaitForSingleObject(
-                elevationRequest,
-                (_, _) =>
-                {
-                    try { main.Dispatcher.BeginInvoke(new Action(() => main.Shutdown())); }
-                    catch (Exception) { }
-                },
-                null, Timeout.Infinite, executeOnlyOnce: true);
-            try
-            {
-                return main.Run();
-            }
-            finally
-            {
-                registration.Unregister(null);
-            }
+            return main.Run();
         }
         finally
         {
-            elevationRequest?.Dispose();
             try { single.ReleaseMutex(); } catch (ApplicationException) { }
         }
     }
@@ -206,57 +138,76 @@ public static class Program
     }
 
     /// <summary>
-    /// The elevated helper creates this pipe with CurrentUserOnly so the normal app (same user,
-    /// Medium integrity) can connect while other users cannot. The pipe name carries a random
-    /// nonce chosen by the UI, so an unrelated process cannot squat on a predictable name.
-    /// A pipe gets no explicit mandatory label by default; label it Medium (no-write-up) so a
-    /// Low-integrity process of the same user cannot drive elevated firewall changes, while the
-    /// Medium-integrity UI still can. If labelling fails the pipe still works for the same user.
+    /// Creates the helper pipe with an explicit DACL that grants the real user SID (not the
+    /// elevated token's default owner, BUILTIN\Administrators) and labels the pipe Medium with
+    /// no-write-up. PipeOptions.CurrentUserOnly uses the token owner, which under UAC is the
+    /// Administrators group, so a normal Medium-integrity Adawat gets access denied on connect.
+    /// The pipe name carries a random nonce chosen by the UI, so unrelated processes cannot squat
+    /// on it. The Medium label also stops Low-integrity processes of the same user from driving
+    /// elevated firewall changes while allowing the Medium-integrity UI.
     /// </summary>
     private static NamedPipeServerStream CreateFirewallPipe(string pipeName)
     {
-        var server = new NamedPipeServerStream(
-            pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
-            PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
+        var sid = WindowsIdentity.GetCurrent().User?.Value;
+        if (string.IsNullOrWhiteSpace(sid))
+            throw new InvalidOperationException("The current user SID is unavailable.");
+        var sddl = $"O:{sid}D:P(A;;0x1f019f;;;{sid})S:(ML;;NW;;;ME)";
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out var descriptor, out _))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not build the firewall pipe security descriptor.");
         try
         {
-            if (ConvertStringSecurityDescriptorToSecurityDescriptorW("S:(ML;;NW;;;ME)", 1, out var descriptor, out _))
+            var attributes = new SecurityAttributes
             {
-                try
-                {
-                    if (GetSecurityDescriptorSacl(descriptor, out _, out var sacl, out _))
-                    {
-                        var result = SetSecurityInfo(
-                            server.SafePipeHandle.DangerousGetHandle(), SealKernelObject, LabelSecurityInformation,
-                            IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, sacl);
-                        if (result != 0) Console.Error.WriteLine($"firewall pipe label failed: {result}");
-                    }
-                }
-                finally { LocalFree(descriptor); }
+                Length = Marshal.SizeOf<SecurityAttributes>(),
+                SecurityDescriptor = descriptor,
+                InheritHandle = false,
+            };
+            var handle = CreateNamedPipeW(
+                @"\\.\pipe\" + pipeName,
+                PipeAccessDuplex | FileFlagOverlapped | FileFlagFirstPipeInstance,
+                PipeTypeByte | PipeRejectRemoteClients,
+                1, 4096, 4096, 0, ref attributes);
+            if (handle == new IntPtr(-1))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not create the firewall helper pipe.");
+            var safe = new SafePipeHandle(handle, ownsHandle: true);
+            try
+            {
+                return new NamedPipeServerStream(PipeDirection.InOut, isAsync: true, isConnected: false, safe);
             }
-            else
+            catch
             {
-                Console.Error.WriteLine($"firewall pipe label SDDL failed: {Marshal.GetLastWin32Error()}");
+                safe.Dispose();
+                throw;
             }
         }
-        catch (Exception e)
+        finally
         {
-            Console.Error.WriteLine($"firewall pipe label error: {e.Message}");
+            LocalFree(descriptor);
         }
-        return server;
     }
 
-    private const int SealKernelObject = 6;
-    private const uint LabelSecurityInformation = 0x10;
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SecurityAttributes
+    {
+        public int Length;
+        public IntPtr SecurityDescriptor;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool InheritHandle;
+    }
+
+    private const uint PipeAccessDuplex = 0x00000003;
+    private const uint FileFlagFirstPipeInstance = 0x00080000;
+    private const uint FileFlagOverlapped = 0x40000000;
+    private const uint PipeTypeByte = 0x00000000;
+    private const uint PipeRejectRemoteClients = 0x00000008;
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string sddl, uint revision, out IntPtr descriptor, out uint size);
 
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool GetSecurityDescriptorSacl(IntPtr descriptor, out bool present, out IntPtr sacl, out bool defaulted);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern uint SetSecurityInfo(IntPtr handle, int objectType, uint securityInfo, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateNamedPipeW(
+        string name, uint openMode, uint pipeMode, uint maxInstances,
+        uint outBufferSize, uint inBufferSize, uint defaultTimeOut, ref SecurityAttributes securityAttributes);
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr LocalFree(IntPtr memory);
@@ -305,13 +256,9 @@ public sealed class AdawatApp : Application
         Log.Write($"started {typeof(AdawatApp).Assembly.GetName().Version} on {Environment.OSVersion}");
         Theme.ApplyFromSettings();
         UI.InstallThemeResources();
-        // Ask for administrator rights once at startup and keep the short-lived helper alive for
-        // the whole session, so blocking a program never asks for UAC again. Run it on the UI
-        // dispatcher once startup is idle so the consent prompt has a foreground owner. Tests and
-        // snapshots use their own profile and skip this prompt.
-        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ADAWAT_PROFILE_DIR")))
-            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,
-                new Action(() => _ = FirewallClient.WarmUpAsync(interactive: true)));
+        // Adawat itself stays unelevated so drag and drop keeps working. Firewall changes run in
+        // the separate elevated helper, started only when the user presses Grant access in
+        // Network Programs; it then stays alive for the session so blocking asks for UAC once.
         NetworkMonitor.Start();
         SystemMonitor.Start();
         SensorHelper.StartIfEnabled();
