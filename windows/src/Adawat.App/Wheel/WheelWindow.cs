@@ -127,6 +127,8 @@ public static class WheelGeometry
 public sealed class WheelWindow : Window
 {
     private readonly Grid _root = new() { Width = WheelGeometry.Size, Height = WheelGeometry.Size, Background = Brushes.Transparent };
+    // Nudges the wheel down inside the same window so the mode keys keep a small gap above its rim.
+    private const double WheelShift = 8;
     // Petals are redrawn as the hover moves; were they hit-testable, the element under the pointer would vanish mid-drag and
     // Windows would show "no drop". The steady background takes the drag, and the angle decides the petal.
     private readonly Canvas _petals = new() { Width = WheelGeometry.Size, Height = WheelGeometry.Size, IsHitTestVisible = false };
@@ -186,7 +188,11 @@ public sealed class WheelWindow : Window
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             Effect = new DropShadowEffect { BlurRadius = 6, ShadowDepth = 2, Direction = 270, Opacity = 0.1 },
         };
+        var shift = new TranslateTransform(0, WheelShift);
+        disc.RenderTransform = shift;
+        _petals.RenderTransform = shift;
         _center.VerticalAlignment = VerticalAlignment.Center;
+        _centerPill.RenderTransform = shift;
 
         // Three key pills sit just above the rim. A shell drag owns the mouse button and the
         // wheel messages, so the pills answer to hover during a drag and to a click afterwards.
@@ -550,7 +556,7 @@ public sealed class WheelWindow : Window
         var screen = Native.WorkArea((int)screenPixels.X, (int)screenPixels.Y);
         var size = WheelGeometry.Size * scale;
         var x = Math.Clamp(screenPixels.X - size / 2, screen.Left, screen.Right - size);
-        var y = Math.Clamp(screenPixels.Y - size / 2, screen.Top, screen.Bottom - size);
+        var y = Math.Clamp(screenPixels.Y - (WheelGeometry.Size / 2 + WheelShift) * scale, screen.Top, screen.Bottom - size);
         Left = x / scale;
         Top = y / scale;
     }
@@ -584,6 +590,7 @@ public sealed class WheelWindow : Window
     /// <summary>Marks the petal or centre under a pointer position.</summary>
     private void Track(Point pos)
     {
+        pos = new Point(pos.X, pos.Y - WheelShift);
         double dx = pos.X - WheelGeometry.Size / 2;
         double dy = pos.Y - WheelGeometry.Size / 2;
         var isCenter = Math.Sqrt(dx * dx + dy * dy) <= WheelGeometry.InnerRadius;
@@ -711,10 +718,10 @@ public sealed class WheelWindow : Window
     private static FrameworkElement Label(AdawatOperation operation, bool hovered, int count)
     {
         var color = hovered ? Theme.OnAccent : Theme.Ink;
-        var width = WheelGeometry.LabelWidth(count);
         if (operation.Badge is { } badge)
         {
             var text = badge.ToUpperInvariant();
+            var width = WheelGeometry.LabelWidth(count);
             return new Border
             {
                 Padding = new Thickness(2, 1, 2, 1), IsHitTestVisible = false,
@@ -727,16 +734,17 @@ public sealed class WheelWindow : Window
                 },
             };
         }
-        var stack = new StackPanel { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Center };
-        stack.Children.Add(new TextBlock { Text = operation.Icon, FontFamily = Theme.Icons, FontSize = 15, Foreground = color, HorizontalAlignment = HorizontalAlignment.Center });
-        stack.Children.Add(new TextBlock
+        // Icon-only petals: the operation name appears in the centre hub on hover, and a padded
+        // tile keeps the glyph clear of the petal's edges even when a tool list is full.
+        var fontSize = count > 9 ? 16.5 : count > 6 ? 18 : 20;
+        var tile = new Grid { Width = 36, Height = 36, IsHitTestVisible = false };
+        tile.Children.Add(new TextBlock
         {
-            Text = operation.WheelLabel, FontFamily = Theme.LabelFont, FontWeight = FontWeights.SemiBold,
-            FontSize = WheelGeometry.LabelFontSize(operation.WheelLabel, count), Foreground = color,
-            HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 3, 0, 0),
-            MaxWidth = width, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, FlowDirection = Theme.Direction,
+            Text = operation.Icon, FontFamily = Theme.Icons, FontSize = fontSize, Foreground = color,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
         });
-        return new Border { Padding = new Thickness(2, 1, 2, 1), IsHitTestVisible = false, Child = stack };
+        return new Border { Padding = new Thickness(8), IsHitTestVisible = false, Child = tile };
     }
 }
 

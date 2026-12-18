@@ -759,7 +759,7 @@ Input media
 |---|---|
 | `Catalog.For(WheelMode, files)` | نقطة القرار المركزية لكل ما يظهر في العجلة. |
 | `Catalog.Find(id, files)` | يربط CLI والأوامر النصية بالعمليات. |
-| `AdawatOperation.WheelLabel` | يحدد ما يُرسم داخل القطاع (Badge أو Short أو Title). |
+| `AdawatOperation.WheelLabel` | يظهر في كبسولة منتصف عجلة Convert/Tools/Actions عند التأشير؛ أما داخل البتلة فتُرسم أيقونة فقط (وشارة `Badge` النصية بديل عنها في Convert). |
 | `OperationContext.Report/Progress/Finish` | قناة التواصل الوحيدة بين العمليات والواجهة. |
 | `Output.PathFor/Unique` | ضمان عدم فقدان أو استبدال ملفات المستخدم. |
 | `Settings.Load/Save` | حالة التفضيلات، مع تجاهل الأخطاء بأمان. |
