@@ -11,7 +11,7 @@
 |---|---|
 | المرحلة الحالية | **المرحلة 4 — عارض النصوص المنسّق/PDF (نُفِّذت، مراجعة ساكنة + تحديث 2026-11-26، بانتظار بناء واختبار المستخدم)** |
 | المرحلة النشطة التالية | المرحلة 5 (بعد تحقق المستخدم من الثيمين والعارض) |
-| آخر التزام كودي | `b48d5f0 fix grant access helper pipe ACL and remove whole-app elevation` |
+| آخر التزام كودي | `48add4d add live per-program network hover panel to taskbar` |
 | تعديلات الكود في هذه المرحلة | `Theme.cs`, `UI.cs`, `Settings.cs`, `SettingsWindow.cs`, `Native.cs`, `Program.cs`, `Snapshots.cs`, `MarkdownViewer.cs`, `Documents/*` + نوافذ العجلة/HUD/Float/الحافظة/المفكرة/QR/اللقطة/التعليقات |
 | حالة البناء/التشغيل | بناء Release ناجح 2026-12-18 (0 أخطاء، `NU1900` و`Hud.Style` فقط)؛ التشغيل والنشر عند المستخدم |
 
