@@ -351,7 +351,7 @@ public sealed class QuickWheelWindow : Window
     {
         var color = hovered ? Theme.OnAccent : Theme.Ink;
         // Icon-only petals: the tool name appears in the centre hub on hover, and a padded tile keeps the
-        // glyph clear of the petal's edges even when all thirteen tools are enabled.
+        // glyph clear of the petal's edges even when all fourteen tools are enabled.
         var fontSize = count > 9 ? 16.5 : count > 6 ? 18 : 20;
         var tile = new Grid { Width = 36, Height = 36, IsHitTestVisible = false };
         tile.Children.Add(new TextBlock
@@ -385,6 +385,7 @@ public sealed class QuickWheelWindow : Window
             new("translate", L10n.T("Translate"), "\uE8C1", () => TranslationWindow.Present()),
             new("screen_translate", L10n.T("Translate Screen"), "\uE774", () => ScreenTranslateOverlayWindow.Launch()),
             new("spellcheck", L10n.T("Spell Check"), "\uE73E", () => SpellCheckWindow.Present()),
+            new("color_picker", L10n.T("Color Picker"), Catalog.Icons.Eyedropper, () => ColorPicker.Launch()),
         };
 
         var order = settings.QuickToolsOrder ?? [];

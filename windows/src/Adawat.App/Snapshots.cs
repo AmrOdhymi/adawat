@@ -63,6 +63,8 @@ public static class Snapshots
             else if (name == "quick-wheel") element = Wheel.QuickWheelWindow.Make();
             else if (name == "quick-wheel-hover") element = Wheel.QuickWheelWindow.Make(11);
             else if (name == "quick-wheel-hover-spell") element = Wheel.QuickWheelWindow.Make(12);
+            else if (name == "quick-wheel-hover-color") element = Wheel.QuickWheelWindow.Make(13);
+            else if (name == "color-picker") element = ColorPickerOverlayWindow.MakePreview();
             else window = name switch
             {
                 "welcome0" or "welcome1" or "welcome2" or "welcome3" => WelcomeWindow.Make(name[^1] - '0'),
