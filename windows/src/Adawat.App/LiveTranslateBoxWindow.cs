@@ -97,7 +97,6 @@ public sealed class LiveTranslateBoxWindow : Window
             Foreground = Theme.Ink,
             CaretBrush = Theme.Accent,
             SelectionBrush = Theme.Accent,
-            FontFamily = Theme.Font,
             FontSize = 14.5,
             MinHeight = 0,
             VerticalContentAlignment = VerticalAlignment.Top,
@@ -105,31 +104,28 @@ public sealed class LiveTranslateBoxWindow : Window
             TextAlignment = TextAlignment.Left,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             IsTabStop = false,
-        };
+        }.Font("Theme.Font");
 
         var pairName = $"{TranslationCatalog.Name(source)} → {TranslationCatalog.Name(target)}";
         var pairLabel = new TextBlock
         {
             Text = pairName,
-            FontFamily = Theme.Font,
             FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             Foreground = Theme.Ink,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             ToolTip = pairName,
-        };
+        }.Font("Theme.Font");
         _status = new TextBlock
         {
             Text = L10n.T("Reading…"),
-            FontFamily = Theme.Font,
             FontSize = 9.5,
             Foreground = Theme.Muted,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(6, 0, 4, 0),
-        };
+        }.Font("Theme.Font");
 
-        var accent = Theme.AccentColor;
         var liveDot = new Ellipse
         {
             Width = 7,
@@ -160,7 +156,7 @@ public sealed class LiveTranslateBoxWindow : Window
         _header = new Border
         {
             Child = headerGrid,
-            Background = new SolidColorBrush(Color.FromArgb(0x2E, accent.R, accent.G, accent.B)),
+            Background = Theme.AccentTint(0x2E),
             Padding = new Thickness(8, 5, 5, 5),
             Cursor = Cursors.SizeAll,
             ToolTip = L10n.T("Drag to move the live box"),
@@ -202,10 +198,9 @@ public sealed class LiveTranslateBoxWindow : Window
         Grid.SetRowSpan(grip, 2);
         layout.Children.Add(grip);
 
-        var surface = Theme.Surface.Color;
         var surfaceTint = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(0xD2, surface.R, surface.G, surface.B)),
+            Background = Theme.SurfaceTint(0xD2),
             Child = layout,
         };
 
@@ -214,10 +209,9 @@ public sealed class LiveTranslateBoxWindow : Window
             Background = _backdrop,
             BorderBrush = Theme.Accent,
             BorderThickness = new Thickness(1.5),
-            CornerRadius = Theme.MediumRadius,
             ClipToBounds = true,
             Child = surfaceTint,
-        };
+        }.Radius("Theme.RadiusMedium");
 
         _header.MouseLeftButtonDown += (_, e) =>
         {
@@ -288,6 +282,7 @@ public sealed class LiveTranslateBoxWindow : Window
         {
             _hwnd = new WindowInteropHelper(this).Handle;
             Native.MakeToolWindow(_hwnd);
+            UI.RefreshWindowFrame(this);
             PlaceWindow();
             Native.SetWindowPos(
                 _hwnd, Native.HWND_TOPMOST,
@@ -598,13 +593,12 @@ public sealed class LiveTranslateBoxWindow : Window
             Width = 24,
             Height = 22,
             Background = Brushes.Transparent,
-            CornerRadius = Theme.SmallRadius,
             Cursor = Cursors.Hand,
             ToolTip = L10n.T(help),
             Child = text,
             Tag = "header-button",
             Margin = new Thickness(2, 0, 0, 0),
-        };
+        }.Radius("Theme.RadiusSmall");
         button.MouseEnter += (_, _) => button.Background = Theme.AccentSoft;
         button.MouseLeave += (_, _) => button.Background = Brushes.Transparent;
         button.MouseLeftButtonDown += (_, e) => { button.CaptureMouse(); e.Handled = true; };

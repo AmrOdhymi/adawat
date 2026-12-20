@@ -78,24 +78,22 @@ internal sealed class AlertToast : Window
         VerticalAlignment = VerticalAlignment.Top,
         Margin = new Thickness(0, 1, 0, 0),
     };
-    private readonly TextBlock _title = new()
+    private readonly TextBlock _title = new TextBlock
     {
-        FontFamily = Theme.Font,
         FontSize = 12.5,
         FontWeight = FontWeights.SemiBold,
         Foreground = Theme.OnHud,
         TextWrapping = TextWrapping.Wrap,
         MaxWidth = 320,
-    };
-    private readonly TextBlock _detail = new()
+    }.Font("Theme.Font");
+    private readonly TextBlock _detail = new TextBlock
     {
-        FontFamily = Theme.Font,
         FontSize = 11.5,
         Foreground = Theme.HudMuted,
         TextWrapping = TextWrapping.Wrap,
         MaxWidth = 320,
         Margin = new Thickness(0, 2, 0, 0),
-    };
+    }.Font("Theme.Font");
     private bool _fading;
 
     public event Action? Dismissed;

@@ -205,6 +205,7 @@ public static class SettingsWindow
                 ("screen_translate", "Screen Translation"),
                 ("spellcheck", "Spell Check"),
                 ("color_picker", "Color Picker"),
+                ("record_screen", "Screen Recorder"),
             ];
             var ocrOptions = new StackPanel
             {
@@ -1310,6 +1311,7 @@ public static class SettingsWindow
                 ["screen_translate"] = ("Screen Translation", "\uE774"),
                 ["spellcheck"] = ("Spell Check", "\uE73E"),
                 ["color_picker"] = ("Color Picker", Catalog.Icons.Eyedropper),
+                ["record_screen"] = ("Screen Recorder", Catalog.Icons.Record),
             };
             Section(stack, "Quick Wheel");
             var quickItems = settings.OrderedQuickTools()

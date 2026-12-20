@@ -17,6 +17,7 @@ public static class AlertMonitor
 
     private static readonly Dictionary<string, State> States = new();
     private static DispatcherTimer? _timer;
+    private static long _lastTempSweep;
 
     private sealed class State
     {
@@ -29,7 +30,17 @@ public static class AlertMonitor
     {
         if (_timer is not null) return;
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _timer.Tick += (_, _) => Evaluate();
+        _lastTempSweep = Environment.TickCount64 - 3_600_000;
+        _timer.Tick += (_, _) =>
+        {
+            var now = Environment.TickCount64;
+            if (now - _lastTempSweep >= 3_600_000)
+            {
+                _lastTempSweep = now;
+                _ = Task.Run(Output.MaybeCleanStaleTemp);
+            }
+            Evaluate();
+        };
         _timer.Start();
     }
 

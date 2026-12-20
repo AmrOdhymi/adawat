@@ -505,9 +505,8 @@ public static class TranslationWindow
             BorderThickness = new Thickness(1),
             CaretBrush = Theme.Accent,
             SelectionBrush = Theme.Accent,
-            FontFamily = Theme.Font,
             VerticalContentAlignment = VerticalAlignment.Top,
-        };
+        }.Font("Theme.Font");
     }
 
     private static string Bytes(long value)

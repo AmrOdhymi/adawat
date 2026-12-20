@@ -477,10 +477,9 @@ public static class MusicWindow
         {
             Text = entry.Name,
             FontSize = 13,
-            FontFamily = Theme.Font,
             Padding = new Thickness(8, 6, 8, 6),
             Margin = new Thickness(0, 10, 0, 0),
-        };
+        }.Font("Theme.Font");
         var stack = new StackPanel();
         stack.Children.Add(UI.Text("Queue name", 12, FontWeights.SemiBold, Theme.Ink));
         stack.Children.Add(name);

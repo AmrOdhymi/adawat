@@ -67,7 +67,7 @@ public static class WelcomeWindow
     {
         var icon = new Image { Source = new BitmapImage(new Uri("pack://application:,,,/Assets/AppIcon-256.png")), Width = 112, Height = 112, Margin = new Thickness(0, 0, 0, 18) };
         var title = UI.Text("Welcome to Adawat", 26, FontWeights.Bold);
-        title.FontFamily = Theme.Display;
+        title.Font("Theme.Display");
         var text = UI.Text("Network, music, sensors and handy tools — right on your taskbar.", 14, color: Theme.Muted, wrap: true);
         text.TextAlignment = TextAlignment.Center;
         text.MaxWidth = 380;

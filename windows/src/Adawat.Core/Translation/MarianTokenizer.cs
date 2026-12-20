@@ -111,6 +111,15 @@ public sealed class MarianTokenizer
         }
     }
 
+    /// <summary>Finds the id of an exact vocabulary piece (used for sentence-initial target language tokens).</summary>
+    public int FindTokenId(string piece)
+    {
+        if (string.IsNullOrEmpty(piece)) return -1;
+        for (var id = 0; id < _idToPiece.Length; id++)
+            if (string.Equals(_idToPiece[id], piece, StringComparison.Ordinal)) return id;
+        return -1;
+    }
+
     /// <summary>Encodes text to token ids including the trailing end-of-sequence token.</summary>
     public int[] Encode(string text, bool addEos = true)
     {

@@ -24,6 +24,7 @@ internal static class SensorHelperRuntime
     private const string SessionName = "AdawatFps";
 
     private static readonly object FrameGate = new();
+    private static readonly object PresentMonGate = new();
     private static readonly Dictionary<int, FrameTrack> Frames = [];
     private static readonly object WriteGate = new();
 
@@ -47,6 +48,7 @@ internal static class SensorHelperRuntime
     private static Thread? _initThread;
     private static NamedPipeServerStream? _server;
     private static Process? _pawnioInstaller;
+    private static int _exitRequested;
     private static int _parentPid;
     private static long _startedAt;
     private static int _appIndex = -1;
@@ -98,11 +100,11 @@ internal static class SensorHelperRuntime
             mainWatch.Start();
             _idleTimer = new Timer(_ =>
             {
-                if (_connected) return;
+                if (_shutdown || _connected) return;
                 if (_fpsOn)
                 {
                     Log.Write("sensor: no UI for a minute, stopping PresentMon");
-                    _fpsOn = false;
+                    lock (PresentMonGate) _fpsOn = false;
                     StopPresentMon();
                 }
                 // A helper started before the UI (logon task) must not outlive a missing UI forever.
@@ -127,7 +129,13 @@ internal static class SensorHelperRuntime
             _idleTimer?.Dispose();
             try { _initThread?.Join(3000); } catch { }
             // Do not leave a PawnIO installer or a child PresentMon behind when the UI closes.
-            try { _pawnioInstaller?.Kill(true); } catch { }
+            var installer = _pawnioInstaller;
+            _pawnioInstaller = null;
+            if (installer is not null)
+            {
+                try { if (!installer.HasExited) installer.Kill(true); } catch { }
+                try { installer.Dispose(); } catch { }
+            }
             // A disable that arrives while the init thread is still creating the logon task must
             // win: remove the task again once initialization has settled.
             if (_disableRequested) SensorHelper.DeleteTask();
@@ -271,6 +279,7 @@ internal static class SensorHelperRuntime
     private static void StopAndEnsureExit()
     {
         RequestStop(deleteTask: false);
+        if (Interlocked.Exchange(ref _exitRequested, 1) != 0) return;
         var guard = new Thread(() =>
         {
             Thread.Sleep(8000);
@@ -677,11 +686,17 @@ internal static class SensorHelperRuntime
         var now = Environment.TickCount64;
         var (cpu, gpu) = ReadSensors();
 
-        if (_fpsOn && (_presentMon is null || _presentMon.HasExited) && now - _lastPresentMonStart > 10_000)
+        if (_fpsOn)
         {
-            StartPresentMon();
+            lock (PresentMonGate)
+            {
+                if ((_presentMon is null || _presentMon.HasExited) && now - _lastPresentMonStart > 10_000)
+                    StartPresentMonLocked();
+            }
         }
         var fps = _fpsOn ? CurrentFps(now) : null;
+        bool fpsSource;
+        lock (PresentMonGate) fpsSource = _presentMon is { HasExited: false };
 
         var status = "";
         if (_initializing) status = "starting sensors";
@@ -695,7 +710,7 @@ internal static class SensorHelperRuntime
             ["gpuTemp"] = gpu,
             ["fps"] = fps,
             ["pawnio"] = _pawnio,
-            ["fpsSource"] = _presentMon is { HasExited: false },
+            ["fpsSource"] = fpsSource,
             ["status"] = status,
             ["at"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         };
@@ -771,21 +786,28 @@ internal static class SensorHelperRuntime
 
     private static void SetFps(bool enabled)
     {
-        _fpsOn = enabled;
-        if (enabled)
+        lock (PresentMonGate)
         {
-            StartPresentMon();
-        }
-        else
-        {
-            StopPresentMon();
+            _fpsOn = enabled;
+            if (enabled) StartPresentMonLocked();
+            else StopPresentMonLocked();
         }
     }
 
     private static void StartPresentMon()
     {
+        lock (PresentMonGate) StartPresentMonLocked();
+    }
+
+    private static void StopPresentMon()
+    {
+        lock (PresentMonGate) StopPresentMonLocked();
+    }
+
+    private static void StartPresentMonLocked()
+    {
         if (_presentMon is { HasExited: false }) return;
-        StopPresentMon();
+        StopPresentMonLocked();
         _lastPresentMonStart = Environment.TickCount64;
 
         var exe = Path.Combine(AppContext.BaseDirectory, "PresentMon.exe");
@@ -795,6 +817,7 @@ internal static class SensorHelperRuntime
             return;
         }
 
+        Process? process = null;
         try
         {
             var info = new ProcessStartInfo
@@ -811,7 +834,7 @@ internal static class SensorHelperRuntime
             info.ArgumentList.Add("--output_stdout");
             info.ArgumentList.Add("--no_console_stats");
 
-            var process = new Process { StartInfo = info };
+            process = new Process { StartInfo = info };
             process.OutputDataReceived += (_, e) =>
             {
                 if (e.Data is not null) OnPresentMonLine(e.Data);
@@ -821,10 +844,10 @@ internal static class SensorHelperRuntime
                 if (!string.IsNullOrWhiteSpace(e.Data)) Log.Write($"sensor: PresentMon {e.Data.Trim()}");
             };
             process.Start();
+            _presentMon = process;
             Track(process);
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
-            _presentMon = process;
             _lastPresentMonStart = Environment.TickCount64;
             _csvHeader = false;
             _appIndex = -1;
@@ -836,12 +859,19 @@ internal static class SensorHelperRuntime
         }
         catch (Exception e)
         {
+            if (ReferenceEquals(_presentMon, process)) _presentMon = null;
+            if (process is not null)
+            {
+                try { if (!process.HasExited) process.Kill(true); } catch { }
+                try { process.WaitForExit(1000); } catch { }
+                try { process.Dispose(); } catch { }
+            }
             Log.Write($"sensor: PresentMon failed: {e.Message}");
         }
     }
 
-    /// <summary>Tears the PresentMon process down; the fps switch itself is owned by the caller.</summary>
-    private static void StopPresentMon()
+    /// <summary>Tears the PresentMon process down; the fps switch itself is owned by the caller. Caller holds PresentMonGate.</summary>
+    private static void StopPresentMonLocked()
     {
         var process = _presentMon;
         _presentMon = null;

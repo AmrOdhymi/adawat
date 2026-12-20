@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
@@ -46,12 +47,12 @@ public static class UI
     }
 
     /// <summary>A filled red button for destructive actions such as blocking all connections.</summary>
-    public static Button DangerButton(string title, Action click, string? icon = null)
+    public static Button DangerButton(string title, Action click, string? icon = null, bool compact = false)
     {
         var content = new StackPanel { Orientation = Orientation.Horizontal };
-        if (icon != null) { content.Children.Add(Icon(icon, 12, Theme.OnAccent)); content.Children.Add(new Border { Width = 6 }); }
-        content.Children.Add(Text(title, 13, FontWeights.Medium, Theme.OnAccent));
-        var button = new Button { Content = content, Style = DangerButtonStyle(), Cursor = Cursors.Hand };
+        if (icon != null) { content.Children.Add(Icon(icon, compact ? 10 : 12, Theme.OnAccent)); content.Children.Add(new Border { Width = compact ? 4 : 6 }); }
+        content.Children.Add(Text(title, compact ? 11.5 : 13, FontWeights.Medium, Theme.OnAccent));
+        var button = new Button { Content = content, Style = DangerButtonStyle(compact), Cursor = Cursors.Hand };
         button.Click += (_, _) => click();
         return button;
     }
@@ -68,16 +69,18 @@ public static class UI
 
     private static readonly Dictionary<(bool, bool), Style> Styles = new();
     private static Style? _dangerButtonStyle;
+    private static Style? _dangerCompactStyle;
 
-    private static Style DangerButtonStyle()
+    private static Style DangerButtonStyle(bool compact = false)
     {
-        if (_dangerButtonStyle is not null) return _dangerButtonStyle;
+        if (compact && _dangerCompactStyle is not null) return _dangerCompactStyle;
+        if (!compact && _dangerButtonStyle is not null) return _dangerButtonStyle;
         var template = new ControlTemplate(typeof(Button));
         var border = new FrameworkElementFactory(typeof(Border), "Back");
         border.Radius("Theme.RadiusControl");
         border.SetResourceReference(Border.BackgroundProperty, "Theme.Danger");
-        border.SetValue(Border.PaddingProperty, new Thickness(14, 6, 14, 6));
-        border.SetValue(FrameworkElement.MinHeightProperty, 30.0);
+        border.SetValue(Border.PaddingProperty, compact ? new Thickness(8, 3, 8, 3) : new Thickness(14, 6, 14, 6));
+        border.SetValue(FrameworkElement.MinHeightProperty, compact ? 22.0 : 30.0);
         var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
         presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
         presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
@@ -95,7 +98,7 @@ public static class UI
         var style = new Style(typeof(Button));
         style.Setters.Add(new Setter(Control.TemplateProperty, template));
         style.Setters.Add(new Setter(Control.FocusVisualStyleProperty, null));
-        _dangerButtonStyle = style;
+        if (compact) _dangerCompactStyle = style; else _dangerButtonStyle = style;
         return style;
     }
 
@@ -175,7 +178,7 @@ public static class UI
         {
             var i = index;
             var cell = new Border { MinHeight = 30, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(4), Cursor = Cursors.Hand,
-                                    Child = new TextBlock { Text = L10n.T(options[index].Title), FontFamily = Theme.Font, FontSize = 12.5, Foreground = Theme.Ink, HorizontalAlignment = HorizontalAlignment.Center } }.Radius("Theme.RadiusSmall");
+                                    Child = new TextBlock { Text = L10n.T(options[index].Title), FontSize = 12.5, Foreground = Theme.Ink, HorizontalAlignment = HorizontalAlignment.Center }.Font("Theme.Font") }.Radius("Theme.RadiusSmall");
             cell.MouseLeftButtonUp += (_, _) => { Select(i); changed(options[i].Value); };
             buttons.Add(cell);
             panel.Children.Add(cell);
@@ -357,6 +360,27 @@ public static class UI
         return border;
     }
 
+    /// <summary>Points an element's font at a live theme font key so it follows a theme switch.</summary>
+    public static T Font<T>(this T element, string key = "Theme.Font") where T : DependencyObject
+    {
+        switch (element)
+        {
+            case Control control:
+                control.SetResourceReference(Control.FontFamilyProperty, key);
+                break;
+            case TextBlock block:
+                block.SetResourceReference(TextBlock.FontFamilyProperty, key);
+                break;
+            case FlowDocument document:
+                document.SetResourceReference(FlowDocument.FontFamilyProperty, key);
+                break;
+            case TextElement text:
+                text.SetResourceReference(TextElement.FontFamilyProperty, key);
+                break;
+        }
+        return element;
+    }
+
     /// <summary>The template counterpart of <see cref="Radius(Border, string)"/>.</summary>
     public static FrameworkElementFactory Radius(this FrameworkElementFactory factory, string key)
     {
@@ -389,16 +413,29 @@ public static class UI
     /// <summary>A dynamic resource reference for the setters below.</summary>
     private static DynamicResourceExtension Res(string key) => new(key);
 
-    /// <summary>Re-reads theme-dependent chrome on every open tool window after a live switch.</summary>
+    /// <summary>Re-reads theme-dependent chrome on every open window after a live switch.</summary>
     public static void RefreshOpenWindows()
     {
         if (Application.Current is not { } app) return;
-        foreach (var window in app.Windows.OfType<ToolWindow>()) window.RefreshTheme();
+        foreach (Window window in app.Windows)
+        {
+            if (window is ToolWindow tool) tool.RefreshTheme();
+            else RefreshWindowFrame(window);
+        }
 
         // Elements that paint their own corners (waveforms, custom clips) read Theme.*RadiusValue
         // inside OnRender, which a resource reference cannot update. One pass over the live trees
         // makes those redraw with the new radius.
         foreach (Window window in app.Windows) InvalidateTree(window);
+    }
+
+    /// <summary>Reapplies the native frame rounding and title bar mode to an existing window.</summary>
+    public static void RefreshWindowFrame(Window window)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        if (handle == IntPtr.Zero) return;
+        Native.RoundCorners(handle, !Theme.IsGraphite);
+        Native.DarkTitleBar(handle, Theme.CurrentMode == AppThemeMode.Dark);
     }
 
     private static void InvalidateTree(DependencyObject node)
@@ -924,12 +961,12 @@ public class ToolWindow : Window
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Theme.Surface;
-        FontFamily = Theme.Font;
+        this.Font("Theme.Font");
         FlowDirection = Theme.Direction;
         Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/Adawat.ico"));
         WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 44, ResizeBorderThickness = new Thickness(0), GlassFrameThickness = new Thickness(0, 0, 0, 1), UseAeroCaptionButtons = false });
         var header = new Grid { Height = 44 };
-        _title = new TextBlock { Text = Title, FontFamily = Theme.Display, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.Ink, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        _title = new TextBlock { Text = Title, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.Ink, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }.Font("Theme.Display");
         header.Children.Add(_title);
         WindowLifecycle.Track(this);
         // Closing an owned window can make Windows minimize the window that opened it — and, when
@@ -997,17 +1034,12 @@ public class ToolWindow : Window
     public void RefreshTheme()
     {
         Background = Theme.Surface;
-        FontFamily = Theme.Font;
-        _title.FontFamily = Theme.Display;
+        this.Font("Theme.Font");
+        _title.Font("Theme.Display");
         _title.Foreground = Theme.Ink;
         _line1.Background = Theme.Hairline;
         _line2.Background = Theme.Hairline;
-        var handle = new WindowInteropHelper(this).Handle;
-        if (handle != IntPtr.Zero)
-        {
-            Native.RoundCorners(handle, !Theme.IsGraphite);
-            Native.DarkTitleBar(handle, Theme.CurrentMode == AppThemeMode.Dark);
-        }
+        UI.RefreshWindowFrame(this);
     }
 
     /// <summary>Closes the window once; safe to call from a <c>Deactivated</c> handler or a second click.</summary>

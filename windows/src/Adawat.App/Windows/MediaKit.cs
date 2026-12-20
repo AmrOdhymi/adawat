@@ -196,7 +196,7 @@ public class Timeline : FrameworkElement
     public Action<double>? Dragged { get; set; }
     public Action? Released { get; set; }
     public float[]? Levels { get; set; }
-    public Brush WaveBrush { get; set; } = new SolidColorBrush(Color.FromArgb(0xD9, Theme.AccentColor.R, Theme.AccentColor.G, Theme.AccentColor.B));
+    public Brush WaveBrush { get; set; } = Theme.AccentTint(0xD9);
     public bool ShowPlayhead { get; set; } = true;
     private bool _dragging;
 
@@ -363,10 +363,12 @@ public static class MediaUI
 }
 
 /// <summary>Plays short renderings made just for listening (one channel, the bleeped result).</summary>
-public sealed class PreviewPlayer
+public sealed class PreviewPlayer : IDisposable
 {
     private readonly MediaPlayer _player = new();
     private CancellationTokenSource? _pending;
+    private string? _file;
+    private bool _disposed;
     public string? Playing { get; private set; }
     public event Action? Changed;
 
@@ -378,32 +380,80 @@ public sealed class PreviewPlayer
 
     public async void Toggle(string key, Func<Task<string>> render)
     {
+        if (_disposed) return;
         if (Playing == key) { Stop(); return; }
         Stop();
         Playing = key;
         Changed?.Invoke();
-        var cts = _pending = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
+        _pending = cts;
+        string? path = null;
         try
         {
-            var path = await Task.Run(render);
-            if (cts.IsCancellationRequested || Playing != key) return;
+            path = await Task.Run(render);
+            if (cts.IsCancellationRequested || Playing != key || _disposed)
+            {
+                DeletePreview(path);
+                path = null;
+                return;
+            }
+            var owned = IsPreviewTemp(path);
             _player.Open(new Uri(path));
             _player.Play();
+            if (owned) _file = path;
+            path = null;
         }
         catch (Exception e)
         {
-            Playing = null;
-            Changed?.Invoke();
-            Hud.Shared.ShowMessage(L10n.T("Could not play the preview. ") + e.Message, Hud.Style.Failure);
+            var failed = path;
+            path = null;
+            Stop();
+            DeletePreview(failed);
+            if (!_disposed) Hud.Shared.ShowMessage(L10n.T("Could not play the preview. ") + e.Message, Hud.Style.Failure);
+        }
+        finally
+        {
+            if (ReferenceEquals(_pending, cts)) _pending = null;
+            cts.Dispose();
         }
     }
 
     public void Stop()
     {
         _pending?.Cancel();
-        _player.Stop();
-        _player.Close();
+        try { _player.Stop(); _player.Close(); } catch { }
+        var file = _file;
+        _file = null;
+        DeletePreview(file);
         Playing = null;
         Changed?.Invoke();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        Stop();
+        _disposed = true;
+    }
+
+    private static bool IsPreviewTemp(string path)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path);
+            var root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "Adawat"));
+            return full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                && Path.GetFileName(full).StartsWith("preview-", StringComparison.OrdinalIgnoreCase)
+                && full.EndsWith(".m4a", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    private static void DeletePreview(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || !IsPreviewTemp(path)) return;
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 }

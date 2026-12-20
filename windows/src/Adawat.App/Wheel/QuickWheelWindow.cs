@@ -67,7 +67,7 @@ public sealed class QuickWheelWindow : Window
 {
     private readonly Grid _root = new() { Width = WheelGeometry.Size, Height = WheelGeometry.Size, Background = Brushes.Transparent };
     private readonly Canvas _petals = new() { Width = WheelGeometry.Size, Height = WheelGeometry.Size, IsHitTestVisible = false };
-    private readonly TextBlock _center = new() { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Ink, MaxWidth = 72 };
+    private readonly TextBlock _center = new TextBlock() { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Ink, MaxWidth = 72 }.Font("Theme.LabelFont");
     private readonly Border _centerPill;
     private readonly ScaleTransform _scale = new(0.9, 0.9, WheelGeometry.Size / 2, WheelGeometry.Size / 2);
     private List<QuickToolItem> _items = [];
@@ -330,7 +330,6 @@ public sealed class QuickWheelWindow : Window
             _center.Foreground = Theme.Danger;
             _centerPill.Background = Theme.DangerSoft;
             _centerPill.BorderBrush = Theme.Danger;
-            _center.FontFamily = Theme.LabelFont;
             _center.FontSize = 11;
             _center.FontWeight = FontWeights.Bold;
         }
@@ -341,7 +340,6 @@ public sealed class QuickWheelWindow : Window
             _center.Foreground = Theme.Ink;
             _centerPill.Background = Theme.Hub;
             _centerPill.BorderBrush = Theme.Line;
-            _center.FontFamily = Theme.LabelFont;
             _center.FontSize = current == null ? 11 : 10;
             _center.FontWeight = FontWeights.SemiBold;
         }
@@ -386,6 +384,7 @@ public sealed class QuickWheelWindow : Window
             new("screen_translate", L10n.T("Translate Screen"), "\uE774", () => ScreenTranslateOverlayWindow.Launch()),
             new("spellcheck", L10n.T("Spell Check"), "\uE73E", () => SpellCheckWindow.Present()),
             new("color_picker", L10n.T("Color Picker"), Catalog.Icons.Eyedropper, () => ColorPicker.Launch()),
+            new("record_screen", L10n.T("Record Screen"), Catalog.Icons.Record, () => ScreenRecording.Launch()),
         };
 
         var order = settings.QuickToolsOrder ?? [];

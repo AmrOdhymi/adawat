@@ -172,12 +172,11 @@ public static class DocumentViewer
                 Width = 46,
                 MinHeight = 24,
                 FontSize = 12,
-                FontFamily = Theme.Font,
                 TextAlignment = TextAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Padding = new Thickness(2),
                 Margin = new Thickness(0, 0, 4, 0),
-            };
+            }.Font("Theme.Font");
             _pageBox.SetResourceReference(TextBox.BackgroundProperty, "Theme.Field");
             _pageBox.SetResourceReference(TextBox.ForegroundProperty, "Theme.Ink");
             _pageBox.SetResourceReference(TextBox.BorderBrushProperty, "Theme.LineStrong");
@@ -218,11 +217,10 @@ public static class DocumentViewer
                 Width = 220,
                 MinHeight = 26,
                 FontSize = 12.5,
-                FontFamily = Theme.Font,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Padding = new Thickness(8, 2, 8, 2),
                 Margin = new Thickness(0, 0, 8, 0),
-            };
+            }.Font("Theme.Font");
             _findBox.SetResourceReference(TextBox.BackgroundProperty, "Theme.Field");
             _findBox.SetResourceReference(TextBox.ForegroundProperty, "Theme.Ink");
             _findBox.SetResourceReference(TextBox.BorderBrushProperty, "Theme.LineStrong");
@@ -395,13 +393,12 @@ public static class DocumentViewer
             stack.Children.Add(new TextBlock
             {
                 Text = L10n.T("No documents open"),
-                FontFamily = Theme.Display,
                 FontSize = 15,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Theme.Ink,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 8, 0, 4),
-            });
+            }.Font("Theme.Display"));
             stack.Children.Add(new TextBlock
             {
                 Text = L10n.T("Open a document or drop files here."),

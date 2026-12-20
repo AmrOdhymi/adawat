@@ -6,20 +6,21 @@ under the GPL v3.
 
 ## FFmpeg 8.1 — GPL v3
 
-`tools\ffmpeg.exe` is the `gpl` build of FFmpeg `n8.1.3-18-g46d899d7a0` from
-[BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds), release `autobuild-2026-10-18-13-01`. It is configured
+`tools\ffmpeg.exe` is the `gpl` build of FFmpeg `n8.1.4-43-gfc652537fd` from
+[FFmpeg-Builds/FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds), release `autobuild-2026-12-18-12-47`. It is configured
 with `--enable-gpl --enable-version3` and without nonfree components, so the binary as a whole is covered by the
 [GNU GPL v3](https://www.gnu.org/licenses/gpl-3.0.html). Its license text ships next to it as
 `tools\ffmpeg-LICENSE.txt`. It runs as a separate program; Adawat calls it and does not link to it.
 
-**Corresponding source.** FFmpeg at commit `46d899d7a0` (https://github.com/FFmpeg/FFmpeg), and the build scripts
+**Corresponding source.** FFmpeg at commit `fc652537fd` (https://github.com/FFmpeg/FFmpeg), and the build scripts
 that pin every bundled library and its version at the release tag above
-(https://github.com/BtbN/FFmpeg-Builds/tree/autobuild-2026-10-18-13-01). `windows/tools/fetch-ffmpeg.ps1` downloads
-exactly these archives:
+(https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-12-18-12-47). `windows/tools/fetch-ffmpeg.ps1` downloads
+exactly these archives (falling back to the current 8.1 GPL build from the same project if GitHub has rotated this
+release tag out of its downloads):
 
 ```
-76f92392602b95351f4f057b8f6d74815e8c6947a2495c55193bd92f0ea7a2bd  ffmpeg-n8.1.3-18-g46d899d7a0-win64-gpl-8.1.zip
-e3e07f7ec8589b47764ef2ba20ab336bba210e62346ef6c21cca7e584b402fb1  ffmpeg-n8.1.3-18-g46d899d7a0-winarm64-gpl-8.1.zip
+f7127b252fbcc3459b98633a28f674afd6ba5501ce30e16e3cedb47890dabc30  ffmpeg-n8.1.4-43-gfc652537fd-win64-gpl-8.1.zip
+d4625601ed67b10d149ed6bb86d82d6ceb616d27ae2830fd6af3e952222d9e83  ffmpeg-n8.1.4-43-gfc652537fd-winarm64-gpl-8.1.zip
 ```
 
 If you received Adawat as a binary and cannot reach these addresses, open an issue in this repository and the

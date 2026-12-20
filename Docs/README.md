@@ -119,10 +119,13 @@ dotnet build windows/src/Adawat.App/Adawat.App.csproj -c Release
 windows/tools/build-installer.ps1                               # Adawat-Setup-x64.exe and Adawat-Setup-arm64.exe
 ```
 
-`fetch-ffmpeg.ps1` downloads the same pinned FFmpeg build for `win-x64` and `win-arm64` into
-`windows/build/ffmpeg`. `build-installer.ps1` publishes both versions, copies ffmpeg next to the app, and
-compiles `windows/installer/Adawat.iss`; pass `-InnoSetup <path to ISCC.exe>` if Inno Setup is in a custom
-location. `adawat-cli` runs any wheel choice from the command line, for testing:
+`fetch-ffmpeg.ps1` downloads the pinned GPL FFmpeg 8.1 build for `win-x64` and `win-arm64` into
+`windows/build/ffmpeg` (falling back to the current 8.1 GPL build if GitHub has rotated the pinned release out),
+and `Adawat.App` copies it into `tools\` next to `Adawat.exe` on build and publish (and fails the build or publish
+when the files are missing, so neither can silently ship without them). `build-installer.ps1` fetches
+any missing architecture automatically, publishes both versions, verifies that `ffmpeg.exe`, `ffprobe.exe` and
+their license are present in `tools\`, and compiles `windows/installer/Adawat.iss`; pass `-InnoSetup <path to ISCC.exe>`
+if Inno Setup is in a custom location. `adawat-cli` runs any wheel choice from the command line, for testing:
 `adawat-cli list photo.jpg`, `adawat-cli run image.webp photo.jpg`, `adawat-cli doctor`.
 
 <details>

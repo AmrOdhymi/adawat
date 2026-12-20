@@ -51,10 +51,10 @@ public static class TrimWindow
             // Dim what will be cut.
             dc.DrawRectangle(dim, null, new Rect(0, 0, Math.Max(0, x1), h));
             dc.DrawRectangle(dim, null, new Rect(x2, 0, Math.Max(0, w - x2), h));
-            dc.DrawRoundedRectangle(null, new Pen(Theme.Accent, 3), new Rect(x1 + 1.5, 1.5, Math.Max(20, x2 - x1) - 3, h - 3), 7, 7);
+            dc.DrawRoundedRectangle(null, new Pen(Theme.Accent, 3), new Rect(x1 + 1.5, 1.5, Math.Max(20, x2 - x1) - 3, h - 3), Theme.SmallRadiusValue, Theme.SmallRadiusValue);
             foreach (var x in new[] { x1, x2 - 12 })
             {
-                dc.DrawRoundedRectangle(Theme.Accent, null, new Rect(x, 0, 12, h), 4, 4);
+                dc.DrawRoundedRectangle(Theme.Accent, null, new Rect(x, 0, 12, h), Theme.SmallRadiusValue, Theme.SmallRadiusValue);
                 dc.DrawRoundedRectangle(Theme.OnAccent, null, new Rect(x + 4.75, h / 2 - 9, 2.5, 18), 1.25, 1.25);
             }
         };
@@ -347,7 +347,7 @@ public static class SplitWindow
                 var x1 = timeline.XAt(bounds[i]);
                 var x2 = timeline.XAt(bounds[i + 1]);
                 if (removed.Contains(i)) dc.DrawRectangle(fade, null, new Rect(x1, 0, Math.Max(2, x2 - x1), h));
-                if (selected == i) dc.DrawRoundedRectangle(null, new Pen(Theme.Accent, 3), new Rect(x1 + 1.5, 1.5, Math.Max(2, x2 - x1 - 3), h - 3), 6, 6);
+                if (selected == i) dc.DrawRoundedRectangle(null, new Pen(Theme.Accent, 3), new Rect(x1 + 1.5, 1.5, Math.Max(2, x2 - x1 - 3), h - 3), Theme.SmallRadiusValue, Theme.SmallRadiusValue);
             }
             foreach (var point in points)
             {
@@ -473,7 +473,7 @@ public static class FramesWindow
                 var index = i;
                 var frame = frames[i];
                 var tile = new Grid { Width = 96, Height = 60, Margin = new Thickness(0, 0, 8, 4), Cursor = Cursors.Hand };
-                tile.Children.Add(new Border { CornerRadius = new CornerRadius(7), Background = frame.Image != null ? new ImageBrush(frame.Image) { Stretch = Stretch.UniformToFill } : new SolidColorBrush(Color.FromArgb(0xB3, 0, 0, 0)) });
+                tile.Children.Add(new Border { CornerRadius = new CornerRadius(Theme.SmallRadiusValue), Background = frame.Image != null ? new ImageBrush(frame.Image) { Stretch = Stretch.UniformToFill } : new SolidColorBrush(Color.FromArgb(0xB3, 0, 0, 0)) });
                 var badge = new Border { CornerRadius = new CornerRadius(8), Background = new SolidColorBrush(Color.FromArgb(0x99, 0, 0, 0)), Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(4),
                                          HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
                                          Child = new TextBlock { Text = Format.Time(frame.Time), FontSize = 9, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White } };
@@ -649,12 +649,12 @@ public static class RedactVideoWindow
         protected override void OnRender(DrawingContext dc)
         {
             var (w, h) = (ActualWidth, ActualHeight);
-            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(0x0D, Theme.Ink.Color.R, Theme.Ink.Color.G, Theme.Ink.Color.B)), null, new Rect(0, 0, w, h), 6, 6);
+            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(0x0D, Theme.Ink.Color.R, Theme.Ink.Color.G, Theme.Ink.Color.B)), null, new Rect(0, 0, w, h), Theme.SmallRadiusValue, Theme.SmallRadiusValue);
             var x1 = X(_range.Start);
             var x2 = X(_range.End);
             var bar = new Rect(x1, 0, Math.Max(12, x2 - x1), h);
             var fill = Color.FromArgb((byte)(_selected ? 0xBF : 0x73), Theme.AccentColor.R, Theme.AccentColor.G, Theme.AccentColor.B);
-            dc.DrawRoundedRectangle(new SolidColorBrush(fill), null, bar, 6, 6);
+            dc.DrawRoundedRectangle(new SolidColorBrush(fill), null, bar, Theme.SmallRadiusValue, Theme.SmallRadiusValue);
             var text = new FormattedText(_label, CultureInfo.CurrentUICulture, Theme.Direction, new Typeface(Theme.Font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 10, Theme.OnAccent, 1.0);
             if (text.Width < bar.Width - 16) dc.DrawText(text, new Point(bar.X + (bar.Width - text.Width) / 2 + (Theme.Direction == FlowDirection.RightToLeft ? text.Width : 0), (h - text.Height) / 2));
             dc.DrawRoundedRectangle(Theme.OnAccent, null, new Rect(x1, h / 2 - 8, 6, 16), 3, 3);

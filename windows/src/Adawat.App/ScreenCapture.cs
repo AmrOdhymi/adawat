@@ -9,49 +9,70 @@ using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using Adawat.Core;
+using Adawat.Core.Images;
 
 namespace Adawat.App;
 
 public static class ScreenCapture
 {
+    /// <summary>The virtual desktop bounds across every monitor, in physical screen pixels.</summary>
+    public static Int32Rect VirtualScreenBounds()
+    {
+        var left = Native.GetSystemMetrics(Native.SM_XVIRTUALSCREEN);
+        var top = Native.GetSystemMetrics(Native.SM_YVIRTUALSCREEN);
+        var width = Native.GetSystemMetrics(Native.SM_CXVIRTUALSCREEN);
+        var height = Native.GetSystemMetrics(Native.SM_CYVIRTUALSCREEN);
+        if (width <= 0 || height <= 0)
+        {
+            width = Math.Max(1, (int)SystemParameters.PrimaryScreenWidth);
+            height = Math.Max(1, (int)SystemParameters.PrimaryScreenHeight);
+            left = 0;
+            top = 0;
+        }
+        return new Int32Rect(left, top, width, height);
+    }
+
     /// <summary>Captures the entire virtual desktop across all monitors into a BitmapSource.</summary>
     public static BitmapSource? CaptureVirtualScreen()
     {
         try
         {
-            var left = Native.GetSystemMetrics(Native.SM_XVIRTUALSCREEN);
-            var top = Native.GetSystemMetrics(Native.SM_YVIRTUALSCREEN);
-            var width = Native.GetSystemMetrics(Native.SM_CXVIRTUALSCREEN);
-            var height = Native.GetSystemMetrics(Native.SM_CYVIRTUALSCREEN);
-
-            if (width <= 0 || height <= 0)
-            {
-                width = (int)SystemParameters.PrimaryScreenWidth;
-                height = (int)SystemParameters.PrimaryScreenHeight;
-                left = 0;
-                top = 0;
-            }
+            var bounds = VirtualScreenBounds();
+            var left = bounds.X;
+            var top = bounds.Y;
+            var width = bounds.Width;
+            var height = bounds.Height;
 
             var hdcSrc = Native.GetDC(IntPtr.Zero);
-            var hdcDest = Native.CreateCompatibleDC(hdcSrc);
-            var hBitmap = Native.CreateCompatibleBitmap(hdcSrc, width, height);
-            var hOld = Native.SelectObject(hdcDest, hBitmap);
+            if (hdcSrc == IntPtr.Zero) return null;
+            var hdcDest = IntPtr.Zero;
+            var hBitmap = IntPtr.Zero;
+            var hOld = IntPtr.Zero;
+            try
+            {
+                hdcDest = Native.CreateCompatibleDC(hdcSrc);
+                if (hdcDest == IntPtr.Zero) throw new InvalidOperationException("Could not create a capture device context.");
+                hBitmap = Native.CreateCompatibleBitmap(hdcSrc, width, height);
+                if (hBitmap == IntPtr.Zero) throw new InvalidOperationException("Could not create a capture bitmap.");
+                hOld = Native.SelectObject(hdcDest, hBitmap);
 
-            Native.BitBlt(hdcDest, 0, 0, width, height, hdcSrc, left, top, Native.SRCCOPY | Native.CAPTUREBLT);
-            Native.SelectObject(hdcDest, hOld);
+                Native.BitBlt(hdcDest, 0, 0, width, height, hdcSrc, left, top, Native.SRCCOPY | Native.CAPTUREBLT);
 
-            var source = Imaging.CreateBitmapSourceFromHBitmap(
-                hBitmap,
-                IntPtr.Zero,
-                Int32Rect.Empty,
-                BitmapSizeOptions.FromEmptyOptions());
-            source.Freeze();
-
-            Native.DeleteObject(hBitmap);
-            Native.DeleteDC(hdcDest);
-            Native.ReleaseDC(IntPtr.Zero, hdcSrc);
-
-            return source;
+                var source = Imaging.CreateBitmapSourceFromHBitmap(
+                    hBitmap,
+                    IntPtr.Zero,
+                    Int32Rect.Empty,
+                    BitmapSizeOptions.FromEmptyOptions());
+                source.Freeze();
+                return source;
+            }
+            finally
+            {
+                if (hdcDest != IntPtr.Zero && hOld != IntPtr.Zero) Native.SelectObject(hdcDest, hOld);
+                if (hBitmap != IntPtr.Zero) Native.DeleteObject(hBitmap);
+                if (hdcDest != IntPtr.Zero) Native.DeleteDC(hdcDest);
+                Native.ReleaseDC(IntPtr.Zero, hdcSrc);
+            }
         }
         catch (Exception ex)
         {
@@ -68,28 +89,38 @@ public static class ScreenCapture
         {
             var hdcSrc = Native.GetDC(IntPtr.Zero);
             if (hdcSrc == IntPtr.Zero) return null;
-            var hdcDest = Native.CreateCompatibleDC(hdcSrc);
-            var hBitmap = Native.CreateCompatibleBitmap(hdcSrc, width, height);
-            var hOld = Native.SelectObject(hdcDest, hBitmap);
-
-            var copied = Native.BitBlt(hdcDest, 0, 0, width, height, hdcSrc, x, y, Native.SRCCOPY | Native.CAPTUREBLT);
-            Native.SelectObject(hdcDest, hOld);
-
-            BitmapSource? source = null;
-            if (copied)
+            var hdcDest = IntPtr.Zero;
+            var hBitmap = IntPtr.Zero;
+            var hOld = IntPtr.Zero;
+            try
             {
-                source = Imaging.CreateBitmapSourceFromHBitmap(
-                    hBitmap,
-                    IntPtr.Zero,
-                    Int32Rect.Empty,
-                    BitmapSizeOptions.FromEmptyOptions());
-                source.Freeze();
-            }
+                hdcDest = Native.CreateCompatibleDC(hdcSrc);
+                if (hdcDest == IntPtr.Zero) throw new InvalidOperationException("Could not create a capture device context.");
+                hBitmap = Native.CreateCompatibleBitmap(hdcSrc, width, height);
+                if (hBitmap == IntPtr.Zero) throw new InvalidOperationException("Could not create a capture bitmap.");
+                hOld = Native.SelectObject(hdcDest, hBitmap);
 
-            Native.DeleteObject(hBitmap);
-            Native.DeleteDC(hdcDest);
-            Native.ReleaseDC(IntPtr.Zero, hdcSrc);
-            return source;
+                var copied = Native.BitBlt(hdcDest, 0, 0, width, height, hdcSrc, x, y, Native.SRCCOPY | Native.CAPTUREBLT);
+
+                BitmapSource? source = null;
+                if (copied)
+                {
+                    source = Imaging.CreateBitmapSourceFromHBitmap(
+                        hBitmap,
+                        IntPtr.Zero,
+                        Int32Rect.Empty,
+                        BitmapSizeOptions.FromEmptyOptions());
+                    source.Freeze();
+                }
+                return source;
+            }
+            finally
+            {
+                if (hdcDest != IntPtr.Zero && hOld != IntPtr.Zero) Native.SelectObject(hdcDest, hOld);
+                if (hBitmap != IntPtr.Zero) Native.DeleteObject(hBitmap);
+                if (hdcDest != IntPtr.Zero) Native.DeleteDC(hdcDest);
+                Native.ReleaseDC(IntPtr.Zero, hdcSrc);
+            }
         }
         catch (Exception ex)
         {
@@ -165,6 +196,7 @@ public static class ScreenCapture
         {
             var tempFolder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Adawat");
             Directory.CreateDirectory(tempFolder);
+            Output.MaybeCleanStaleTemp();
             var tempFile = System.IO.Path.Combine(tempFolder, $"Screenshot_{DateTime.Now:yyyyMMdd_HHmmss}.png");
 
             var encoder = new PngBitmapEncoder();
@@ -222,26 +254,70 @@ public static class ScreenCapture
             timer.Start();
         });
     }
+
+    /// <summary>Lets the user drag (or pick the full screen as) a physical-pixel region, without capturing a picture.</summary>
+    public static void PickRegion(Action<Int32Rect> onPicked, Action? onCancelled = null, string? prompt = null)
+    {
+        Application.Current.Dispatcher.Invoke(() =>
+        {
+            Wheel.QuickWheel.Close();
+            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                var snapshot = CaptureVirtualScreen();
+                if (snapshot == null)
+                {
+                    Hud.Shared.ShowMessage(L10n.T("Could not capture screen"), Hud.Style.Failure);
+                    onCancelled?.Invoke();
+                    return;
+                }
+
+                var overlay = SnippingOverlayWindow.ForRegionPicker(snapshot, onPicked, onCancelled, prompt);
+                overlay.Show();
+            };
+            timer.Start();
+        });
+    }
 }
 
 /// <summary>
 /// Full-screen transparent overlay for selecting a region of the screen or capturing full screen.
+/// In the screenshot tool it also offers Normal, Long (scroll down) and Wide (scroll right) modes.
 /// </summary>
 public sealed class SnippingOverlayWindow : Window
 {
+    private enum CaptureMode { Normal, Long, Wide }
+
     private readonly BitmapSource _snapshot;
-    private readonly Action<BitmapSource> _onCaptured;
+    private readonly Action<BitmapSource>? _onCaptured;
+    private readonly Action<Int32Rect>? _onRegionPicked;
+    private readonly Action? _onCancelled;
+    private readonly bool _regionPicker;
     private readonly string? _prompt;
     private readonly Canvas _canvas = new() { Background = Brushes.Transparent };
     private readonly System.Windows.Shapes.Path _dimMask = new();
     private readonly Border _selectionBorder = new();
+    private TextBlock _promptLabel = null!;
+    private FrameworkElement _toolbar = null!;
     private Point? _startPoint;
     private Rect _selectedRect;
+    private CaptureMode _mode = CaptureMode.Normal;
+    private bool _finished;
 
     public SnippingOverlayWindow(BitmapSource snapshot, Action<BitmapSource> onCaptured, string? prompt = null)
+        : this(snapshot, onCaptured, null, null, prompt, false)
+    {
+    }
+
+    private SnippingOverlayWindow(BitmapSource snapshot, Action<BitmapSource>? onCaptured, Action<Int32Rect>? onRegionPicked,
+        Action? onCancelled, string? prompt, bool regionPicker)
     {
         _snapshot = snapshot;
         _onCaptured = onCaptured;
+        _onRegionPicked = onRegionPicked;
+        _onCancelled = onCancelled;
+        _regionPicker = regionPicker;
         _prompt = prompt;
 
         WindowStyle = WindowStyle.None;
@@ -283,18 +359,25 @@ public sealed class SnippingOverlayWindow : Window
         _canvas.Children.Add(_selectionBorder);
 
         // Top Control Bar (Pill)
-        var toolbar = BuildToolbar();
-        _canvas.Children.Add(toolbar);
+        _toolbar = BuildToolbar();
+        _canvas.Children.Add(_toolbar);
 
         Content = _canvas;
+
+        Closed += (_, _) =>
+        {
+            if (_finished) return;
+            _finished = true;
+            _onCancelled?.Invoke();
+        };
 
         Loaded += (_, _) => UpdateMask();
         SizeChanged += (_, _) =>
         {
             frozen.Width = ActualWidth;
             frozen.Height = ActualHeight;
-            Canvas.SetLeft(toolbar, (ActualWidth - toolbar.DesiredSize.Width) / 2);
-            Canvas.SetTop(toolbar, 24);
+            Canvas.SetLeft(_toolbar, (ActualWidth - _toolbar.DesiredSize.Width) / 2);
+            Canvas.SetTop(_toolbar, 24);
             UpdateMask();
         };
 
@@ -315,6 +398,21 @@ public sealed class SnippingOverlayWindow : Window
         };
     }
 
+    internal static SnippingOverlayWindow ForRegionPicker(BitmapSource snapshot, Action<Int32Rect> onPicked, Action? onCancelled, string? prompt) =>
+        new(snapshot, null, onPicked, onCancelled, prompt, true);
+
+    private string CurrentPrompt()
+    {
+        if (!string.IsNullOrWhiteSpace(_prompt)) return _prompt;
+        if (_regionPicker) return "Select the area to record";
+        return _mode switch
+        {
+            CaptureMode.Long => "Select a region to capture scrolling down",
+            CaptureMode.Wide => "Select a region to capture scrolling right",
+            _ => "Select region or click Full Screen",
+        };
+    }
+
     private FrameworkElement BuildToolbar()
     {
         var panel = new StackPanel
@@ -324,10 +422,26 @@ public sealed class SnippingOverlayWindow : Window
             Margin = new Thickness(6, 4, 6, 4)
         };
 
-        var label = UI.Text(_prompt ?? L10n.T("Select region or click Full Screen"), 11.5, FontWeights.Medium, Theme.Ink);
-        label.Margin = new Thickness(10, 6, 12, 6);
-        label.VerticalAlignment = VerticalAlignment.Center;
-        panel.Children.Add(label);
+        _promptLabel = UI.Text(CurrentPrompt(), 11.5, FontWeights.Medium, Theme.Ink);
+        _promptLabel.Margin = new Thickness(10, 6, 12, 6);
+        _promptLabel.VerticalAlignment = VerticalAlignment.Center;
+        panel.Children.Add(_promptLabel);
+
+        if (!_regionPicker)
+        {
+            var modes = UI.Segmented<CaptureMode>([
+                (CaptureMode.Normal, "Normal"),
+                (CaptureMode.Long, "Long"),
+                (CaptureMode.Wide, "Wide"),
+            ], _mode, mode =>
+            {
+                _mode = mode;
+                _promptLabel.Text = L10n.T(CurrentPrompt());
+            });
+            modes.Margin = new Thickness(4, 0, 6, 0);
+            modes.VerticalAlignment = VerticalAlignment.Center;
+            panel.Children.Add(modes);
+        }
 
         var fullBtn = UI.Button(L10n.T("Full Screen"), CaptureFull);
         fullBtn.Margin = new Thickness(4, 2, 4, 2);
@@ -360,13 +474,39 @@ public sealed class SnippingOverlayWindow : Window
 
     private void CaptureFull()
     {
+        if (_finished) return;
+        _finished = true;
         Close();
+        if (_onRegionPicked != null)
+        {
+            _onRegionPicked(ScreenCapture.VirtualScreenBounds());
+            return;
+        }
+        if (_onCaptured == null) return;
+        if (_mode != CaptureMode.Normal)
+        {
+            var direction = _mode == CaptureMode.Long ? ScrollDirection.Down : ScrollDirection.Right;
+            new ScrollingCaptureWindow(ScreenCapture.VirtualScreenBounds(), direction, _onCaptured).Show();
+            return;
+        }
         _onCaptured(_snapshot);
+    }
+
+    private bool InsideToolbar(object? source)
+    {
+        var node = source as DependencyObject;
+        while (node != null)
+        {
+            if (ReferenceEquals(node, _toolbar)) return true;
+            node = node is Visual ? VisualTreeHelper.GetParent(node)
+                : node is FrameworkContentElement content ? content.Parent : null;
+        }
+        return false;
     }
 
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ChangedButton == MouseButton.Left)
+        if (e.ChangedButton == MouseButton.Left && !InsideToolbar(e.OriginalSource))
         {
             _startPoint = e.GetPosition(_canvas);
             _selectionBorder.Visibility = Visibility.Visible;
@@ -406,6 +546,7 @@ public sealed class SnippingOverlayWindow : Window
 
         if (_selectedRect.Width > 5 && _selectedRect.Height > 5)
         {
+            _finished = true;
             Close();
 
             // Convert canvas DIPs to snapshot pixels
@@ -416,6 +557,22 @@ public sealed class SnippingOverlayWindow : Window
             var py = Math.Clamp((int)(_selectedRect.Y * scaleY), 0, _snapshot.PixelHeight - 1);
             var pw = Math.Clamp((int)(_selectedRect.Width * scaleX), 1, _snapshot.PixelWidth - px);
             var ph = Math.Clamp((int)(_selectedRect.Height * scaleY), 1, _snapshot.PixelHeight - py);
+
+            var screen = ScreenCapture.VirtualScreenBounds();
+            if (_onRegionPicked != null)
+            {
+                _onRegionPicked(new Int32Rect(screen.X + px, screen.Y + py, pw, ph));
+                return;
+            }
+            if (_onCaptured == null) return;
+
+            if (_mode != CaptureMode.Normal)
+            {
+                var region = new Int32Rect(screen.X + px, screen.Y + py, pw, ph);
+                var direction = _mode == CaptureMode.Long ? ScrollDirection.Down : ScrollDirection.Right;
+                new ScrollingCaptureWindow(region, direction, _onCaptured).Show();
+                return;
+            }
 
             try
             {

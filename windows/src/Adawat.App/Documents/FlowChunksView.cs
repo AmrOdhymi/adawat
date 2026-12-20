@@ -462,7 +462,7 @@ internal sealed class FlowChunksView : Grid
 
         public void ApplyFontFamily()
         {
-            if (Document is { } document) document.FontFamily = Theme.Font;
+            if (Document is { } document) document.Font("Theme.Font");
         }
 
         public bool Find(string query, int from, bool forward, out TextRange range)

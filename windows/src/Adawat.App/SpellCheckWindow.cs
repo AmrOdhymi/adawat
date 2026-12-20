@@ -432,7 +432,7 @@ public static class SpellCheckWindow
         public bool Done { get; set; }
     }
 
-    private static TextBox Input() => new()
+    private static TextBox Input() => new TextBox()
     {
         AcceptsReturn = true,
         TextWrapping = TextWrapping.Wrap,
@@ -445,7 +445,6 @@ public static class SpellCheckWindow
         BorderThickness = new Thickness(1),
         CaretBrush = Theme.Accent,
         SelectionBrush = Theme.Accent,
-        FontFamily = Theme.Font,
         VerticalContentAlignment = VerticalAlignment.Top,
-    };
+    }.Font("Theme.Font");
 }

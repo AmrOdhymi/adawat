@@ -13,6 +13,11 @@ public sealed class OfflineTranslationProvider : ITranslationProvider, IDisposab
 {
     private sealed class Model : IDisposable
     {
+        public int Refs { get; set; }
+        public long LastUsed { get; set; }
+        public bool Retired { get; set; }
+        private bool _disposed;
+
         public required InferenceSession Encoder { get; init; }
         public required InferenceSession Decoder { get; init; }
         public required MarianTokenizer Tokenizer { get; init; }
@@ -26,6 +31,7 @@ public sealed class OfflineTranslationProvider : ITranslationProvider, IDisposab
         public required string UseCacheBranch { get; init; }
         public required int StartTokenId { get; init; }
         public required int EosTokenId { get; init; }
+        public required int PrefixTokenId { get; init; }
         public required int Heads { get; init; }
         public required int HeadDim { get; init; }
         public required int Layers { get; init; }
@@ -33,18 +39,23 @@ public sealed class OfflineTranslationProvider : ITranslationProvider, IDisposab
 
         public void Dispose()
         {
-            Encoder.Dispose();
-            Decoder.Dispose();
-            Gate.Dispose();
+            if (_disposed) return;
+            _disposed = true;
+            try { Encoder.Dispose(); } catch { }
+            try { Decoder.Dispose(); } catch { }
+            try { Gate.Dispose(); } catch { }
         }
     }
 
     private const int MaxSourceTokens = 384;
     private const int MaxNewTokens = 400;
+    private const int MaxCachedModels = 2;
 
     private readonly TranslationPackStore _packs;
     private readonly Dictionary<string, Model> _models = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<Model> _retired = [];
     private readonly object _gate = new();
+    private long _clock;
     private bool _disposed;
 
     public OfflineTranslationProvider(TranslationPackStore packs) => _packs = packs;
@@ -61,15 +72,22 @@ public sealed class OfflineTranslationProvider : ITranslationProvider, IDisposab
         if (!_packs.IsInstalled(pack.Id)) throw new TranslationPackMissingException(pack.Source, pack.Target);
         if (string.IsNullOrWhiteSpace(request.Text)) return "";
 
-        var model = await Task.Run(() => Load(pack), cancellationToken).ConfigureAwait(false);
-        await model.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var model = await Task.Run(() => Acquire(pack), cancellationToken).ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => TranslateCore(model, request.Text, cancellationToken), cancellationToken).ConfigureAwait(false);
+            await model.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return await Task.Run(() => TranslateCore(model, request.Text, cancellationToken), cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                model.Gate.Release();
+            }
         }
         finally
         {
-            model.Gate.Release();
+            Release(model);
         }
     }
 
@@ -83,7 +101,7 @@ public sealed class OfflineTranslationProvider : ITranslationProvider, IDisposab
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                Load(pack);
+                Release(Acquire(pack));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -92,12 +110,18 @@ public sealed class OfflineTranslationProvider : ITranslationProvider, IDisposab
         }, cancellationToken);
     }
 
-    private Model Load(TranslationPack pack)
+    /// <summary>Returns a model with one reference held; the caller must call <see cref="Release"/> in finally.</summary>
+    private Model Acquire(TranslationPack pack)
     {
         lock (_gate)
         {
-            if (_models.TryGetValue(pack.Id, out var existing)) return existing;
             if (_disposed) throw new TranslationException("The translation engine has been closed.");
+            if (_models.TryGetValue(pack.Id, out var existing))
+            {
+                existing.Refs++;
+                existing.LastUsed = ++_clock;
+                return existing;
+            }
             var folder = _packs.PackFolder(pack.Id);
             var configPath = Path.Combine(folder, "config.json");
             var tokenizerPath = Path.Combine(folder, "tokenizer.json");
@@ -114,6 +138,13 @@ public sealed class OfflineTranslationProvider : ITranslationProvider, IDisposab
                 using var configDoc = JsonDocument.Parse(File.ReadAllText(configPath));
                 var config = configDoc.RootElement;
                 var tokenizer = new MarianTokenizer(tokenizerPath);
+                var prefixTokenId = -1;
+                if (!string.IsNullOrWhiteSpace(pack.TargetLanguageToken))
+                {
+                    prefixTokenId = tokenizer.FindTokenId(pack.TargetLanguageToken);
+                    if (prefixTokenId < 0)
+                        throw new TranslationException($"The {pack.Title} language pack is missing the {pack.TargetLanguageToken} token. Delete it and download it again.");
+                }
                 var start = config.TryGetProperty("decoder_start_token_id", out var startProp) ? startProp.GetInt32() : tokenizer.PadId;
                 var eos = config.TryGetProperty("eos_token_id", out var eosProp) ? eosProp.GetInt32() : tokenizer.EosId;
                 var heads = config.TryGetProperty("decoder_attention_heads", out var headsProp) ? headsProp.GetInt32() : 8;
@@ -127,58 +158,118 @@ public sealed class OfflineTranslationProvider : ITranslationProvider, IDisposab
                     IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount - 1, 1, 8),
                     InterOpNumThreads = 1,
                 };
-                var encoder = new InferenceSession(encoderPath, options);
-                var decoder = new InferenceSession(decoderPath, options);
-
-                var encIn = encoder.InputMetadata.Keys.ToList();
-                var encOut = encoder.OutputMetadata.Keys.ToList();
-                var decIn = decoder.InputMetadata.Keys.ToList();
-                var decOut = decoder.OutputMetadata.Keys.ToList();
-
-                string Pick(IReadOnlyList<string> names, params string[] candidates) =>
-                    candidates.FirstOrDefault(names.Contains) ?? candidates[0];
-
-                var model = new Model
+                InferenceSession? encoder = null;
+                InferenceSession? decoder = null;
+                SemaphoreSlim? gate = null;
+                var added = false;
+                try
                 {
-                    Encoder = encoder,
-                    Decoder = decoder,
-                    Tokenizer = tokenizer,
-                    EncoderInputIds = Pick(encIn, "input_ids"),
-                    EncoderAttentionMask = Pick(encIn, "attention_mask"),
-                    EncoderOutput = Pick(encOut, "last_hidden_state", "encoder_hidden_states"),
-                    DecoderInputIds = Pick(decIn, "input_ids"),
-                    DecoderEncoderMask = Pick(decIn, "encoder_attention_mask"),
-                    DecoderEncoderStates = Pick(decIn, "encoder_hidden_states"),
-                    DecoderLogits = Pick(decOut, "logits"),
-                    UseCacheBranch = Pick(decIn, "use_cache_branch"),
-                    StartTokenId = start,
-                    EosTokenId = eos,
-                    Heads = Math.Max(1, heads),
-                    HeadDim = Math.Max(1, dModel / Math.Max(1, heads)),
-                    Layers = Math.Max(1, layers),
-                    Gate = new SemaphoreSlim(1, 1),
-                };
+                    encoder = new InferenceSession(encoderPath, options);
+                    decoder = new InferenceSession(decoderPath, options);
 
-                // Sanity check the merged decoder: every layer needs both cache pairs.
-                for (var layer = 0; layer < model.Layers; layer++)
-                {
-                    if (!decIn.Contains($"past_key_values.{layer}.decoder.key") ||
-                        !decIn.Contains($"past_key_values.{layer}.encoder.key") ||
-                        !decOut.Contains($"present.{layer}.decoder.key") ||
-                        !decOut.Contains($"present.{layer}.encoder.key"))
+                    var encIn = encoder.InputMetadata.Keys.ToList();
+                    var encOut = encoder.OutputMetadata.Keys.ToList();
+                    var decIn = decoder.InputMetadata.Keys.ToList();
+                    var decOut = decoder.OutputMetadata.Keys.ToList();
+
+                    string Pick(IReadOnlyList<string> names, params string[] candidates) =>
+                        candidates.FirstOrDefault(names.Contains) ?? candidates[0];
+
+                    gate = new SemaphoreSlim(1, 1);
+                    var model = new Model
                     {
-                        throw new TranslationException("This language pack uses an unsupported model layout. Delete it and download it again.");
+                        Refs = 1,
+                        LastUsed = ++_clock,
+                        Encoder = encoder,
+                        Decoder = decoder,
+                        Tokenizer = tokenizer,
+                        EncoderInputIds = Pick(encIn, "input_ids"),
+                        EncoderAttentionMask = Pick(encIn, "attention_mask"),
+                        EncoderOutput = Pick(encOut, "last_hidden_state", "encoder_hidden_states"),
+                        DecoderInputIds = Pick(decIn, "input_ids"),
+                        DecoderEncoderMask = Pick(decIn, "encoder_attention_mask"),
+                        DecoderEncoderStates = Pick(decIn, "encoder_hidden_states"),
+                        DecoderLogits = Pick(decOut, "logits"),
+                        UseCacheBranch = Pick(decIn, "use_cache_branch"),
+                        StartTokenId = start,
+                        EosTokenId = eos,
+                        PrefixTokenId = prefixTokenId,
+                        Heads = Math.Max(1, heads),
+                        HeadDim = Math.Max(1, dModel / Math.Max(1, heads)),
+                        Layers = Math.Max(1, layers),
+                        Gate = gate,
+                    };
+
+                    // Sanity check the merged decoder: every layer needs both cache pairs.
+                    for (var layer = 0; layer < model.Layers; layer++)
+                    {
+                        if (!decIn.Contains($"past_key_values.{layer}.decoder.key") ||
+                            !decIn.Contains($"past_key_values.{layer}.encoder.key") ||
+                            !decOut.Contains($"present.{layer}.decoder.key") ||
+                            !decOut.Contains($"present.{layer}.encoder.key"))
+                        {
+                            throw new TranslationException("This language pack uses an unsupported model layout. Delete it and download it again.");
+                        }
+                    }
+
+                    _models[pack.Id] = model;
+                    added = true;
+                    TrimLocked();
+                    return model;
+                }
+                finally
+                {
+                    options.Dispose();
+                    if (!added)
+                    {
+                        try { gate?.Dispose(); } catch { }
+                        try { decoder?.Dispose(); } catch { }
+                        try { encoder?.Dispose(); } catch { }
                     }
                 }
-
-                _models[pack.Id] = model;
-                return model;
             }
             catch (TranslationException) { throw; }
             catch (Exception ex)
             {
                 throw new TranslationException($"Could not open the {pack.Title} language pack: {ex.Message}", ex);
             }
+        }
+    }
+
+    private void Release(Model model)
+    {
+        lock (_gate)
+        {
+            model.Refs--;
+            if (model.Refs > 0) return;
+            if (model.Retired)
+            {
+                if (_retired.Remove(model)) model.Dispose();
+                return;
+            }
+            TrimLocked();
+        }
+    }
+
+    /// <summary>Drops least-recently-used idle models while the cache is over its limit. Caller holds _gate.</summary>
+    private void TrimLocked()
+    {
+        while (_models.Count > MaxCachedModels)
+        {
+            string? oldestKey = null;
+            Model? oldest = null;
+            foreach (var (key, candidate) in _models)
+            {
+                if (candidate.Refs != 0) continue;
+                if (oldest is null || candidate.LastUsed < oldest.LastUsed)
+                {
+                    oldestKey = key;
+                    oldest = candidate;
+                }
+            }
+            if (oldestKey is null) return;
+            _models.Remove(oldestKey);
+            oldest!.Dispose();
         }
     }
 
@@ -196,7 +287,8 @@ public sealed class OfflineTranslationProvider : ITranslationProvider, IDisposab
             }
 
             var pieces = new List<string>();
-            foreach (var chunk in ChunkLine(tokenizer, rawLine))
+            var reservedTokens = 1 + (model.PrefixTokenId >= 0 ? 1 : 0);
+            foreach (var chunk in ChunkLine(tokenizer, rawLine, reservedTokens))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 pieces.Add(Generate(model, chunk, cancellationToken));
@@ -207,9 +299,9 @@ public sealed class OfflineTranslationProvider : ITranslationProvider, IDisposab
     }
 
     /// <summary>Splits a long line into chunks that fit the model's source limit, at word boundaries.</summary>
-    private static IEnumerable<string> ChunkLine(MarianTokenizer tokenizer, string line)
+    private static IEnumerable<string> ChunkLine(MarianTokenizer tokenizer, string line, int reservedTokens)
     {
-        if (tokenizer.Encode(line, addEos: false).Length <= MaxSourceTokens)
+        if (tokenizer.Encode(line, addEos: false).Length + reservedTokens <= MaxSourceTokens)
         {
             yield return line;
             yield break;
@@ -220,7 +312,7 @@ public sealed class OfflineTranslationProvider : ITranslationProvider, IDisposab
         foreach (var word in words)
         {
             current.Add(word);
-            if (tokenizer.Encode(string.Join(' ', current), addEos: false).Length <= MaxSourceTokens) continue;
+            if (tokenizer.Encode(string.Join(' ', current), addEos: false).Length + reservedTokens <= MaxSourceTokens) continue;
             if (current.Count > 1)
             {
                 current.RemoveAt(current.Count - 1);
@@ -241,6 +333,13 @@ public sealed class OfflineTranslationProvider : ITranslationProvider, IDisposab
     {
         var sourceIds = model.Tokenizer.Encode(source);
         if (sourceIds.Length == 0) return "";
+        if (model.PrefixTokenId >= 0)
+        {
+            var prefixed = new int[sourceIds.Length + 1];
+            prefixed[0] = model.PrefixTokenId;
+            sourceIds.CopyTo(prefixed, 1);
+            sourceIds = prefixed;
+        }
         if (sourceIds.Length > MaxSourceTokens)
             sourceIds = sourceIds[..MaxSourceTokens];
 
@@ -354,11 +453,16 @@ public sealed class OfflineTranslationProvider : ITranslationProvider, IDisposab
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
         lock (_gate)
         {
-            foreach (var model in _models.Values) model.Dispose();
+            if (_disposed) return;
+            _disposed = true;
+            foreach (var model in _models.Values)
+            {
+                model.Retired = true;
+                if (model.Refs == 0) model.Dispose();
+                else _retired.Add(model);
+            }
             _models.Clear();
         }
     }

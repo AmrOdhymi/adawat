@@ -57,6 +57,14 @@ public static class Theme
     public static SolidColorBrush QrInk { get; private set; } = new();
     public static SolidColorBrush Mint { get; private set; } = new();
 
+    private enum TintRole { Accent, Ink, Surface }
+    private static readonly List<(WeakReference<SolidColorBrush> Brush, TintRole Role, byte Alpha)> Tints = [];
+
+    /// <summary>A translucent live brush derived from a theme colour; it follows theme switches.</summary>
+    public static SolidColorBrush AccentTint(byte alpha) => Tint(TintRole.Accent, alpha);
+    public static SolidColorBrush InkTint(byte alpha) => Tint(TintRole.Ink, alpha);
+    public static SolidColorBrush SurfaceTint(byte alpha) => Tint(TintRole.Surface, alpha);
+
     public static FontFamily Font { get; private set; } = new("Segoe UI Variable Text, Segoe UI, Tahoma");
     public static FontFamily Display { get; private set; } = new("Segoe UI Variable Display, Segoe UI, Tahoma");
     public static FontFamily Mono { get; private set; } = new("Cascadia Mono, Consolas, Courier New");
@@ -192,6 +200,7 @@ public static class Theme
         ButtonPressed = Set(ButtonPressed, WithAlpha(palette.Text, 0x24));
         QrInk = Set(QrInk, palette.QrInk);
         Mint = Set(Mint, palette.Accent2);
+        UpdateTints();
 
         if (theme == AppTheme.PaperInk)
         {
@@ -208,6 +217,30 @@ public static class Theme
 
         Changed?.Invoke();
         Publish();
+    }
+
+    private static SolidColorBrush Tint(TintRole role, byte alpha)
+    {
+        var brush = new SolidColorBrush(WithAlpha(TintColor(role), alpha));
+        Tints.Add((new WeakReference<SolidColorBrush>(brush), role, alpha));
+        return brush;
+    }
+
+    private static Color TintColor(TintRole role) => role switch
+    {
+        TintRole.Accent => AccentColor,
+        TintRole.Ink => Ink.Color,
+        _ => Surface.Color,
+    };
+
+    private static void UpdateTints()
+    {
+        for (var i = Tints.Count - 1; i >= 0; i--)
+        {
+            var tint = Tints[i];
+            if (!tint.Brush.TryGetTarget(out var brush)) { Tints.RemoveAt(i); continue; }
+            brush.Color = WithAlpha(TintColor(tint.Role), tint.Alpha);
+        }
     }
 
     private static SolidColorBrush Set(SolidColorBrush brush, Color color)

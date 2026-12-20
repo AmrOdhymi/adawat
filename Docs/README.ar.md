@@ -123,9 +123,12 @@ windows/tools/build-installer.ps1                               # بيعمل Ada
 
 <div dir="rtl">
 
-السكربت `fetch-ffmpeg.ps1` بينزّل نفس نسخة FFmpeg المثبتة لـ `win-x64` و `win-arm64` في
-`windows/build/ffmpeg`. والسكربت `build-installer.ps1` بيجهّز النسختين وينسخ ffmpeg جنب التطبيق وبيبني
-`windows/installer/Adawat.iss`؛ ولو Inno Setup متثبت في مكان تاني مرّر `-InnoSetup <path to ISCC.exe>`.
+السكربت `fetch-ffmpeg.ps1` بينزّل نسخة FFmpeg 8.1 الحرة المثبتة لـ `win-x64` و `win-arm64` في
+`windows/build/ffmpeg` (وبيرجع لأحدث نسخة 8.1 حرة لو GitHub شال الإصدار المثبت)، ومشروع `Adawat.App` بينسخها جوّه
+`tools\` جنب `Adawat.exe` عند البناء والنشر (وبيفشل البناء أو النشر لو الملفات ناقصة، فمش ممكن يطلع نسخة من غيرها).
+والسكربت `build-installer.ps1` بينزّل أي معمارية ناقصة تلقائياً، وبيجهّز النسختين، ويتأكد إن `ffmpeg.exe` و `ffprobe.exe`
+والرخصة موجودين في `tools\`، وبعدها بيبني `windows/installer/Adawat.iss`؛ ولو Inno Setup متثبت في مكان تاني مرّر
+`-InnoSetup <path to ISCC.exe>`.
 وأداة `adawat-cli` بتشغّل أي اختيار من العجلة من سطر الأوامر للتجربة، زي `adawat-cli list photo.jpg`
 و `adawat-cli run image.webp photo.jpg` و `adawat-cli doctor`.
 

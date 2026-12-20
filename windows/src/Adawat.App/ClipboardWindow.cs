@@ -32,9 +32,11 @@ public static class ClipboardHistory
     private static readonly string FilePath = Path.Combine(Settings.Folder, "clipboard.json");
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private static readonly object Gate = new();
+    private static readonly object SaveGate = new();
     private static List<ClipboardEntry>? _cache;
     private static int _suppressCount;
     private static CancellationTokenSource? _saveCts;
+    private static long _saveVersion;
     public static int MaxImages => Math.Clamp(Settings.Current.ClipboardImageLimit, 10, 50);
     public static int MaxTextEntries => Settings.Current.ClipboardTextLimit;
 
@@ -175,9 +177,9 @@ public static class ClipboardHistory
     private static List<ClipboardEntry> EnsureLoadedLocked()
     {
         if (_cache != null) return _cache;
-        try
+        if (File.Exists(FilePath))
         {
-            if (File.Exists(FilePath))
+            try
             {
                 var list = JsonSerializer.Deserialize<List<ClipboardEntry>>(File.ReadAllText(FilePath), JsonOptions);
                 if (list != null)
@@ -185,35 +187,99 @@ public static class ClipboardHistory
                     _cache = list;
                     EnforceImageLimit(_cache);
                     EnforceTextLimit(_cache);
+                    PruneOrphanImagesLocked();
+                    PruneSaveTempFiles();
                     return _cache;
                 }
             }
+            catch (Exception ex) { Log.Write($"Failed to load clipboard history: {ex}"); }
         }
-        catch (Exception ex) { Log.Write($"Failed to load clipboard history: {ex}"); }
-        _cache = [];
+        else
+        {
+            // No index yet: any image left behind is from an interrupted first capture.
+            _cache = [];
+            PruneOrphanImagesLocked();
+        }
+        _cache ??= [];
+        PruneSaveTempFiles();
         return _cache;
+    }
+
+    private static void PruneOrphanImagesLocked()
+    {
+        try
+        {
+            if (!Directory.Exists(ImagesFolder)) return;
+            var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (_cache != null)
+            {
+                foreach (var entry in _cache)
+                {
+                    if (!string.IsNullOrEmpty(entry.ImagePath))
+                        referenced.Add(Path.GetFileName(entry.ImagePath));
+                }
+            }
+            foreach (var file in Directory.EnumerateFiles(ImagesFolder, "*.png"))
+            {
+                if (referenced.Contains(Path.GetFileName(file))) continue;
+                try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception ex) { Log.Write($"Failed to clean clipboard images: {ex.Message}"); }
+    }
+
+    private static void PruneSaveTempFiles()
+    {
+        try
+        {
+            if (!Directory.Exists(Settings.Folder)) return;
+            var cutoff = DateTime.UtcNow.AddMinutes(-5);
+            foreach (var file in Directory.EnumerateFiles(Settings.Folder, "clipboard.json*.tmp"))
+            {
+                try { if (File.GetLastWriteTimeUtc(file) < cutoff) File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch { }
     }
 
     private static void SaveLocked()
     {
         var snapshot = _cache?.Select(Clone).ToList() ?? [];
-        _saveCts?.Cancel();
+        var version = ++_saveVersion;
         var cts = new CancellationTokenSource();
-        _saveCts = cts;
+        var previous = Interlocked.Exchange(ref _saveCts, cts);
+        try { previous?.Cancel(); } catch (ObjectDisposedException) { }
         var token = cts.Token;
         Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(150, token);
-                Directory.CreateDirectory(Settings.Folder);
+                await Task.Delay(150, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
                 var json = JsonSerializer.Serialize(snapshot, JsonOptions);
-                var tmp = FilePath + ".tmp";
-                File.WriteAllText(tmp, json);
-                File.Move(tmp, FilePath, overwrite: true);
+                lock (SaveGate)
+                {
+                    if (Volatile.Read(ref _saveVersion) != version) return;
+                    Directory.CreateDirectory(Settings.Folder);
+                    var tmp = $"{FilePath}.{version}.tmp";
+                    try
+                    {
+                        File.WriteAllText(tmp, json);
+                        File.Move(tmp, FilePath, overwrite: true);
+                    }
+                    finally
+                    {
+                        try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                    }
+                }
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { Log.Write($"Failed to save clipboard history: {ex}"); }
+            finally
+            {
+                cts.Dispose();
+                Interlocked.CompareExchange(ref _saveCts, null, cts);
+            }
         });
     }
 
@@ -312,9 +378,8 @@ public static class ClipboardWindow
             FontSize = 13.5,
             Padding = new Thickness(10, 4, 10, 4),
             VerticalContentAlignment = VerticalAlignment.Center,
-            FontFamily = Theme.Font,
             FlowDirection = Theme.Direction,
-        };
+        }.Font("Theme.Font");
 
         var countLabel = UI.Caption("");
         countLabel.HorizontalAlignment = HorizontalAlignment.Right;
@@ -700,6 +765,7 @@ public static class ClipboardWindow
         {
             window.Dispatcher.BeginInvoke(() =>
             {
+                if (WindowLifecycle.IsClosingOrClosed(window)) return;
                 entries = t.Status == TaskStatus.RanToCompletion ? t.Result : [];
                 RefreshList(searchBox.Text);
             });
@@ -896,10 +962,9 @@ public static class ClipboardWindow
             TextWrapping = TextWrapping.Wrap,
             VerticalContentAlignment = VerticalAlignment.Top,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            FontFamily = Theme.Font,
             FlowDirection = initialDir,
             Margin = new Thickness(0, 4, 0, 8)
-        };
+        }.Font("Theme.Font");
 
         textBox.TextChanged += (_, _) =>
         {
@@ -985,10 +1050,9 @@ public static class ClipboardWindow
             TextWrapping = TextWrapping.Wrap,
             VerticalContentAlignment = VerticalAlignment.Top,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            FontFamily = Theme.Font,
             FlowDirection = initialDir,
             Margin = new Thickness(0, 4, 0, 8)
-        };
+        }.Font("Theme.Font");
         var loading = new ProgressBar { IsIndeterminate = true, Height = 3, Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed };
         stack.Children.Add(loading);
         stack.Children.Add(textBox);

@@ -310,6 +310,7 @@ public sealed class AdawatApp : Application
     protected override void OnExit(ExitEventArgs e)
     {
         // One failure must never leave a helper, timer or global hook alive after Adawat closes.
+        Step("screen recorder", ScreenRecording.Shutdown);
         Step("floats", Floats.CloseAll);
         Step("quick wheel", Wheel.QuickWheel.Shutdown);
         Step("taskbar strip", TaskbarMonitor.Stop);

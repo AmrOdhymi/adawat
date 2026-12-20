@@ -19,11 +19,11 @@ public static class NetworkFormat
 
         return unit switch
         {
-            RateUnit.Bytes => value <= 0 ? "0 B/s" : value < 1 ? "<1 B/s" : $"{Whole(value)} B/s",
-            RateUnit.Kilobytes => Tiny(value, step) ? $"<0.01 {kilo}/s" : $"{Number(value / step)} {kilo}/s",
-            RateUnit.Megabytes => Tiny(value, step * step) ? $"<0.01 {mega}/s" : $"{Number(value / (step * step))} {mega}/s",
+            RateUnit.Bytes => value <= 0 ? "0 B/s" : $"{Whole(Math.Max(1, value))} B/s",
+            RateUnit.Kilobytes => $"{Number(value <= 0 ? 0 : Math.Max(value / step, 0.01))} {kilo}/s",
+            RateUnit.Megabytes => $"{Number(value <= 0 ? 0 : Math.Max(value / (step * step), 0.01))} {mega}/s",
             _ when value <= 0 => "0 B/s",
-            _ when value < 1 => "<1 B/s",
+            _ when value < 1 => "1 B/s",
             _ when value < step => $"{Whole(value)} B/s",
             _ when value < step * step => $"{Number(value / step)} {kilo}/s",
             _ when value < step * step * step => $"{Number(value / (step * step))} {mega}/s",
@@ -42,11 +42,11 @@ public static class NetworkFormat
 
         return unit switch
         {
-            RateUnit.Bytes => value <= 0 ? "0B" : value < 1 ? "<1B" : $"{Whole(value)}B",
-            RateUnit.Kilobytes => TinyCompact(value, step) ? "<0.1K" : CompactNumber(value / step) + "K",
-            RateUnit.Megabytes => TinyCompact(value, step * step) ? "<0.1M" : CompactNumber(value / (step * step)) + "M",
+            RateUnit.Bytes => value <= 0 ? "0B" : $"{Whole(Math.Max(1, value))}B",
+            RateUnit.Kilobytes => value <= 0 ? "0.0K" : CompactNumber(Math.Max(value / step, 0.1)) + "K",
+            RateUnit.Megabytes => value <= 0 ? "0.0M" : CompactNumber(Math.Max(value / (step * step), 0.1)) + "M",
             _ when value <= 0 => "0B",
-            _ when value < 1 => "<1B",
+            _ when value < 1 => "1B",
             _ when value < step => $"{Whole(value)}B",
             _ when value < step * step => CompactNumber(value / step) + "K",
             _ when value < step * step * step => CompactNumber(value / (step * step)) + "M",
@@ -86,10 +86,4 @@ public static class NetworkFormat
 
     private static string Whole(double value) =>
         Math.Round(value, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture);
-
-    // A tiny positive rate must not disappear as "0.00 KB/s" or "0.0K": say that it is below the
-    // smallest number the unit can show instead, so even a few bytes per second remain visible.
-    private static bool Tiny(double value, double divisor) => value > 0 && value / divisor < 0.005;
-
-    private static bool TinyCompact(double value, double divisor) => value > 0 && value / divisor < 0.05;
 }

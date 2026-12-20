@@ -17,8 +17,8 @@ public sealed class Hud : Window
     public static Hud Shared { get; } = new();
 
     private readonly TextBlock _icon = new() { FontFamily = Theme.Icons, FontSize = 15, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _text = new() { FontFamily = Theme.Font, FontSize = 12.5, FontWeight = FontWeights.Medium, Foreground = Theme.OnHud, TextWrapping = TextWrapping.Wrap, MaxWidth = 340, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _percent = new() { FontFamily = Theme.Font, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Theme.HudMuted, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _text = new TextBlock { FontSize = 12.5, FontWeight = FontWeights.Medium, Foreground = Theme.OnHud, TextWrapping = TextWrapping.Wrap, MaxWidth = 340, VerticalAlignment = VerticalAlignment.Center }.Font("Theme.Font");
+    private readonly TextBlock _percent = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Theme.HudMuted, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center }.Font("Theme.Font");
     private readonly ProgressBar _bar = new() { Height = 4, Minimum = 0, Maximum = 1, Foreground = Theme.Accent, Background = Theme.ButtonFill, BorderThickness = new Thickness(0), Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
     private readonly DispatcherTimer _hideTimer = new() { Interval = TimeSpan.FromSeconds(2.6) };
     private Style _style;

@@ -127,7 +127,6 @@ public static class SensorPopup
             Width = 30,
             Height = 30,
             VerticalAlignment = VerticalAlignment.Center,
-            CornerRadius = Theme.SmallRadius,
             Background = Theme.AccentSoft,
             Child = new TextBlock
             {
@@ -138,7 +137,7 @@ public static class SensorPopup
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             },
-        };
+        }.Radius("Theme.RadiusSmall");
         grid.Children.Add(badge);
 
         var caption = new TextBlock
@@ -171,11 +170,10 @@ public static class SensorPopup
         return new Border
         {
             Background = Theme.Surface2,
-            CornerRadius = Theme.SmallRadius,
             Padding = new Thickness(8, 7, 10, 7),
             Margin = new Thickness(0, 0, 0, last ? 0 : 4),
             Child = grid,
-        };
+        }.Radius("Theme.RadiusSmall");
     }
 
     /// <summary>Renders the list for snapshot checks without opening a popup window.</summary>
@@ -188,10 +186,9 @@ public static class SensorPopup
             Background = Theme.Surface,
             BorderBrush = Theme.Line,
             BorderThickness = new Thickness(1),
-            CornerRadius = Theme.MediumRadius,
             Padding = new Thickness(4),
             Child = rows,
-        };
+        }.Radius("Theme.RadiusMedium");
     }
 
     private static string CpuText()

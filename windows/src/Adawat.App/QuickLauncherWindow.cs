@@ -50,9 +50,8 @@ public static class QuickLauncherWindow
             FontSize = 13.5,
             Padding = new Thickness(10, 4, 10, 4),
             VerticalContentAlignment = VerticalAlignment.Center,
-            FontFamily = Theme.Font,
             FlowDirection = Theme.Direction,
-        };
+        }.Font("Theme.Font");
 
         // ── Shortcuts Container ──
         var itemsPanel = new StackPanel();

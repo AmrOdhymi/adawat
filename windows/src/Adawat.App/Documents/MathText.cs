@@ -264,7 +264,6 @@ internal static class MathText
     {
         var block = new TextBlock
         {
-            FontFamily = Theme.Font,
             FontSize = size * 1.15,
             Foreground = Theme.Ink,
             FlowDirection = FlowDirection.LeftToRight,
@@ -272,7 +271,7 @@ internal static class MathText
             HorizontalAlignment = HorizontalAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 8, 0, 12),
-        };
+        }.Font("Theme.Font");
         Render(block.Inlines, piece.Latex, size * 1.15);
         return block;
     }

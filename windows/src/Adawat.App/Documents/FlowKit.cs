@@ -17,17 +17,20 @@ namespace Adawat.App.Documents;
 /// </summary>
 internal static class FlowKit
 {
-    public static FlowDocument NewDocument(bool rightToLeft, double size = 13) => new()
+    public static FlowDocument NewDocument(bool rightToLeft, double size = 13)
     {
-        FontFamily = Theme.Font,
-        FontSize = size,
-        Foreground = Theme.Ink,
-        PagePadding = new Thickness(20, 16, 20, 20),
-        FlowDirection = rightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
-        // The default line-breaking optimizer can take seconds on documents with many
-        // paragraphs. Plain greedy breaking looks the same and lays out far faster.
-        IsOptimalParagraphEnabled = false,
-    };
+        var document = new FlowDocument
+        {
+            FontSize = size,
+            Foreground = Theme.Ink,
+            PagePadding = new Thickness(20, 16, 20, 20),
+            FlowDirection = rightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
+            // The default line-breaking optimizer can take seconds on documents with many
+            // paragraphs. Plain greedy breaking looks the same and lays out far faster.
+            IsOptimalParagraphEnabled = false,
+        };
+        return document.Font("Theme.Font");
+    }
 
     public static Block CodeBlock(string code, string? language, double size = 13)
     {
@@ -48,12 +51,11 @@ internal static class FlowKit
             stack.Children.Add(new TextBlock
             {
                 Text = language.Trim().ToUpperInvariant(),
-                FontFamily = Theme.Font,
                 FontSize = size * 0.72,
                 Foreground = Theme.Muted,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Margin = new Thickness(0, 0, 0, 6),
-            });
+            }.Font("Theme.Font"));
         }
         stack.Children.Add(text);
 

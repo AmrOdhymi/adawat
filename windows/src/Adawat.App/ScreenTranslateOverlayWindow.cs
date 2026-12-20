@@ -95,7 +95,7 @@ public sealed class ScreenTranslateOverlayWindow : Window
         {
             BorderBrush = Theme.Accent,
             BorderThickness = new Thickness(2),
-            Background = new SolidColorBrush(Color.FromArgb(0x28, Theme.AccentColor.R, Theme.AccentColor.G, Theme.AccentColor.B)),
+            Background = Theme.AccentTint(0x28),
             Visibility = Visibility.Collapsed,
             IsHitTestVisible = false,
         }.Radius("Theme.RadiusSmall");
@@ -653,7 +653,6 @@ public sealed class ScreenTranslateOverlayWindow : Window
         var text = new TextBlock
         {
             Text = translated,
-            FontFamily = Theme.Font,
             FontSize = Math.Clamp(height * 0.62, 11, 22),
             FontWeight = FontWeights.Medium,
             Foreground = Theme.Ink,
@@ -661,7 +660,7 @@ public sealed class ScreenTranslateOverlayWindow : Window
             FlowDirection = rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
             TextAlignment = TextAlignment.Left,
             LineHeight = Math.Clamp(height * 0.82, 14, 28),
-        };
+        }.Font("Theme.Font");
         var box = new Border
         {
             Child = text,
@@ -672,7 +671,6 @@ public sealed class ScreenTranslateOverlayWindow : Window
             Background = Theme.Surface,
             BorderBrush = Theme.Accent,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(3),
             ToolTip = original,
             Cursor = Cursors.Hand,
             Effect = new DropShadowEffect
@@ -680,7 +678,7 @@ public sealed class ScreenTranslateOverlayWindow : Window
                 BlurRadius = 6, ShadowDepth = 1, Direction = 270, Opacity = 0.18, Color = Theme.ShadowColor,
             },
             Tag = translated,
-        };
+        }.Radius("Theme.RadiusSmall");
         box.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;

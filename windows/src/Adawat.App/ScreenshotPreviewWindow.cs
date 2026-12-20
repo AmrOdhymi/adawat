@@ -41,7 +41,7 @@ public sealed class ScreenshotPreviewWindow : Window
         MaxWidth = 840;
         MaxHeight = 640;
         SizeToContent = SizeToContent.WidthAndHeight;
-        FontFamily = Theme.Font;
+        this.Font("Theme.Font");
         FlowDirection = Theme.Direction;
 
         var root = new Border
@@ -90,15 +90,48 @@ public sealed class ScreenshotPreviewWindow : Window
         stack.Children.Add(header);
 
         // ── Image Preview Area ──
+        // Long and wide captures are taller or wider than the dialog can show at once, so they
+        // scroll inside the preview instead of shrinking to an unreadable sliver.
         var previewImage = new Image
         {
             Source = bitmap,
             Stretch = Stretch.Uniform,
-            MaxHeight = 420,
-            MaxWidth = 760,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
+        FrameworkElement previewContent;
+        if (bitmap.PixelHeight > bitmap.PixelWidth * 2.2 && bitmap.PixelHeight > 900)
+        {
+            previewImage.Width = 340;
+            previewImage.HorizontalAlignment = HorizontalAlignment.Center;
+            previewImage.VerticalAlignment = VerticalAlignment.Top;
+            previewContent = new ScrollViewer
+            {
+                Content = previewImage,
+                MaxHeight = 420,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            };
+        }
+        else if (bitmap.PixelWidth > bitmap.PixelHeight * 2.2 && bitmap.PixelWidth > 1400)
+        {
+            previewImage.Height = 240;
+            previewImage.HorizontalAlignment = HorizontalAlignment.Left;
+            previewImage.VerticalAlignment = VerticalAlignment.Center;
+            previewContent = new ScrollViewer
+            {
+                Content = previewImage,
+                MaxWidth = 760,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            };
+        }
+        else
+        {
+            previewImage.MaxHeight = 420;
+            previewImage.MaxWidth = 760;
+            previewContent = previewImage;
+        }
 
         var previewBorder = new Border
         {
@@ -107,7 +140,7 @@ public sealed class ScreenshotPreviewWindow : Window
             BorderThickness = new Thickness(1),
             Padding = new Thickness(8),
             Margin = new Thickness(0, 0, 0, 14),
-            Child = previewImage
+            Child = previewContent
         }.Radius("Theme.RadiusMedium");
         stack.Children.Add(previewBorder);
 

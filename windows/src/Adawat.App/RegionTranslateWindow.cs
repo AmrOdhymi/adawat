@@ -51,7 +51,7 @@ public sealed class RegionTranslateWindow : Window
         Width = width;
         SizeToContent = SizeToContent.Height;
         MaxHeight = maxHeight;
-        FontFamily = Theme.Font;
+        this.Font("Theme.Font");
 
         var pairLabel = UI.Text($"{TranslationCatalog.Name(source)} → {TranslationCatalog.Name(target)}", 11.5, FontWeights.SemiBold, Theme.Accent);
         pairLabel.Margin = new Thickness(0, 0, 10, 0);
@@ -84,14 +84,13 @@ public sealed class RegionTranslateWindow : Window
         var body = new TextBlock
         {
             Text = translated,
-            FontFamily = Theme.Font,
             FontSize = 14.5,
             Foreground = Theme.Ink,
             TextWrapping = TextWrapping.Wrap,
             FlowDirection = direction,
             TextAlignment = TextAlignment.Left,
             LineHeight = 22,
-        };
+        }.Font("Theme.Font");
         var scroll = new ScrollViewer
         {
             Content = body,
@@ -106,9 +105,8 @@ public sealed class RegionTranslateWindow : Window
             Child = scroll,
             Background = Theme.Field,
             Padding = new Thickness(10, 8, 10, 8),
-            CornerRadius = Theme.SmallRadius,
             FlowDirection = direction,
-        };
+        }.Radius("Theme.RadiusSmall");
 
         var stack = new StackPanel();
         stack.Children.Add(header);
@@ -121,12 +119,11 @@ public sealed class RegionTranslateWindow : Window
             BorderBrush = Theme.LineStrong,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(14, 10, 14, 12),
-            CornerRadius = Theme.MediumRadius,
             Effect = new DropShadowEffect
             {
                 BlurRadius = 20, ShadowDepth = 5, Direction = 270, Opacity = 0.24, Color = Theme.ShadowColor,
             },
-        };
+        }.Radius("Theme.RadiusMedium");
 
         KeyDown += (_, e) =>
         {

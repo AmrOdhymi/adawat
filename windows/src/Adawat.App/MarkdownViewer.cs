@@ -142,11 +142,10 @@ public static class MarkdownViewer
                 Width = 220,
                 MinHeight = 26,
                 FontSize = 12.5,
-                FontFamily = Theme.Font,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Padding = new Thickness(8, 2, 8, 2),
                 Margin = new Thickness(0, 0, 8, 0),
-            };
+            }.Font("Theme.Font");
             _findBox.SetResourceReference(TextBox.BackgroundProperty, "Theme.Field");
             _findBox.SetResourceReference(TextBox.ForegroundProperty, "Theme.Ink");
             _findBox.SetResourceReference(TextBox.BorderBrushProperty, "Theme.LineStrong");

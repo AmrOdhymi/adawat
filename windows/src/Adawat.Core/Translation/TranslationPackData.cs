@@ -11,7 +11,7 @@ internal static class TranslationPackData
             new("decoder_model_merged_int8.onnx", "https://huggingface.co/Xenova/opus-mt-en-ar/resolve/main/onnx/decoder_model_merged_int8.onnx", 58878333L, "f2cd3894f105e5859d60cd66ad5f83356a3343e68f60c1997627a6e2d156f549", "a24579952ca33a0a438731b2d3e6f7f408528dc4"),
             new("tokenizer.json", "https://huggingface.co/Xenova/opus-mt-en-ar/resolve/main/tokenizer.json", 6748848L, "", "074a6b5ead40759fdbbe61ce5ccaf194e073e35d"),
             new("config.json", "https://huggingface.co/Xenova/opus-mt-en-ar/resolve/main/config.json", 1389L, "8135d646cd810090349e8833b7ba593ac3b72d632f8858cb34925bdbcb6a1bea", "c4756a24ae0f5ceae268ac6c4d43ee8d4ffdd259"),
-        ]),
+        ], ">>ara<<"),
         new("ar-en", "ar", "en", 117247916UL,
         [
             new("encoder_model_int8.onnx", "https://huggingface.co/Xenova/opus-mt-ar-en/resolve/main/onnx/encoder_model_int8.onnx", 51617048L, "c95b80aad377b35481f5c828b984c5a05a08c5dc97767bea6d219eb80f982e3c", "7d9fe676141a9e5b23dc4549fb6c417c0bc7e3ba"),

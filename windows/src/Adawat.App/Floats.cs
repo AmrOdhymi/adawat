@@ -99,7 +99,7 @@ public sealed class FloatWindow : Window
         MinWidth = 220;
         MinHeight = 160;
         FlowDirection = Theme.Direction;
-        FontFamily = Theme.Font;
+        this.Font("Theme.Font");
         Left = -10000;
         Top = -10000;
 
@@ -235,6 +235,7 @@ header.Children.Add(closeBtn);
         SourceInitialized += (_, _) =>
         {
             var handle = new WindowInteropHelper(this).Handle;
+			
             Native.RoundCorners(handle, !Theme.IsGraphite);
 
             var source = HwndSource.FromHwnd(handle);
@@ -622,14 +623,13 @@ header.Children.Add(closeBtn);
         var editor = new TextBox
         {
             Text = _title.Text,
-            FontFamily = Theme.Font,
             FontSize = 11,
             Height = 23,
             Width = 150,
             Padding = new Thickness(4, 1, 4, 1),
             VerticalContentAlignment = VerticalAlignment.Center,
             FlowDirection = FlowDirection.LeftToRight,
-        };
+        }.Font("Theme.Font");
         _header.Children.RemoveAt(index);
         _header.Children.Insert(index, editor);
         DockPanel.SetDock(editor, Dock.Left);
@@ -733,9 +733,9 @@ header.Children.Add(closeBtn);
 
         var name = new TextBlock
         {
-            Text = fileName, FontFamily = Theme.Font, FontSize = 11, Foreground = Theme.Ink, TextTrimming = TextTrimming.CharacterEllipsis,
+            Text = fileName, FontSize = 11, Foreground = Theme.Ink, TextTrimming = TextTrimming.CharacterEllipsis,
             MaxWidth = 78, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0), FlowDirection = FlowDirection.LeftToRight,
-        };
+        }.Font("Theme.Font");
         var stack = new StackPanel();
         stack.Children.Add(image);
         stack.Children.Add(name);

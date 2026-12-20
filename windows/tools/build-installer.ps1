@@ -1,8 +1,8 @@
 #!/usr/bin/env pwsh
 # Builds Adawat-Setup-<arch>.exe for Windows x64 and ARM64.
 #   windows/tools/build-installer.ps1 [x64] [arm64] [-InnoSetup <ISCC.exe>]
-# Publishes the app and the command line, copies the ffmpeg binaries fetched by fetch-ffmpeg.ps1,
-# and compiles windows/installer/Adawat.iss with Inno Setup 6.
+# Publishes the app and the command line, ensures the pinned ffmpeg/ffprobe (fetching them when missing),
+# copies the binaries into tools\ next to the app, and compiles windows/installer/Adawat.iss with Inno Setup 6.
 [CmdletBinding()]
 param(
     [ValidateSet('arm64', 'x64')]
@@ -41,8 +41,12 @@ try {
         $rid = "win-$architecture"
         $out = "build/publish/app-$architecture"
 
-        if (-not (Test-Path "build/ffmpeg/$rid/ffmpeg.exe")) {
-            throw "Missing build/ffmpeg/$rid/ffmpeg.exe. Run windows/tools/fetch-ffmpeg.ps1 first."
+        if (-not (Test-Path "build/ffmpeg/$rid/ffmpeg.exe") -or -not (Test-Path "build/ffmpeg/$rid/ffprobe.exe") -or -not (Test-Path "build/ffmpeg/$rid/LICENSE.txt")) {
+            Write-Host "Fetching pinned FFmpeg for $rid..."
+            & (Join-Path $PSScriptRoot 'fetch-ffmpeg.ps1') -Runtime $rid
+            if (-not (Test-Path "build/ffmpeg/$rid/ffmpeg.exe") -or -not (Test-Path "build/ffmpeg/$rid/ffprobe.exe") -or -not (Test-Path "build/ffmpeg/$rid/LICENSE.txt")) {
+                throw "FFmpeg files are still missing under build/ffmpeg/$rid."
+            }
         }
 
         Write-Host "Publishing $architecture..."
@@ -58,8 +62,13 @@ try {
         }
 
         New-Item -ItemType Directory -Force -Path "$out/tools" | Out-Null
-        Copy-Item "build/ffmpeg/$rid/ffmpeg.exe" "$out/tools/ffmpeg.exe" -Force
-        Copy-Item "build/ffmpeg/$rid/LICENSE.txt" "$out/tools/ffmpeg-LICENSE.txt" -Force
+        foreach ($file in 'ffmpeg.exe', 'ffprobe.exe', 'LICENSE.txt') {
+            $target = if ($file -eq 'LICENSE.txt') { 'ffmpeg-LICENSE.txt' } else { $file }
+            Copy-Item "build/ffmpeg/$rid/$file" "$out/tools/$target" -Force
+        }
+        foreach ($required in 'ffmpeg.exe', 'ffprobe.exe', 'ffmpeg-LICENSE.txt') {
+            if (-not (Test-Path "$out/tools/$required")) { throw "Published tools/$required is missing for $architecture." }
+        }
 
         Write-Host "Compiling the $architecture installer..."
         & $iscc "/Q" "/DArch=$architecture" "/DAppVersion=$version" "/DSource=$((Resolve-Path $out).Path)" (Resolve-Path 'installer/Adawat.iss').Path

@@ -602,7 +602,7 @@ internal sealed class SensorOverlayWindow : Window
         Left = -10000;
         Top = -10000;
         FlowDirection = Theme.Direction;
-        FontFamily = Theme.Font;
+        this.Font("Theme.Font");
         Title = "Adawat Sensor Overlay";
         Content = _view;
 

@@ -257,7 +257,17 @@ public static class QrWindow
 
         // Colours
         var codeColors = new StackPanel { Orientation = Orientation.Horizontal };
-        var gradientWell = ColorWell.Make(model.GradientEnd, c => { model.GradientEnd = c; Changed(); });
+        var gradientPicked = false;
+        var gradientWell = ColorWell.Make(model.GradientEnd, c => { model.GradientEnd = c; gradientPicked = true; Changed(); });
+        void SyncGradientToTheme()
+        {
+            if (gradientPicked) return;
+            model.GradientEnd = Theme.AccentColor;
+            if (gradientWell.Background is SolidColorBrush swatch) swatch.Color = model.GradientEnd;
+            Changed();
+        }
+        Theme.Changed += SyncGradientToTheme;
+        window.Closed += (_, _) => Theme.Changed -= SyncGradientToTheme;
         gradientWell.Visibility = Visibility.Collapsed;
         var arrow = UI.Icon(Theme.Direction == FlowDirection.RightToLeft ? "" : "", 9, Theme.Muted).Pad(6, 0);
         arrow.Visibility = Visibility.Collapsed;

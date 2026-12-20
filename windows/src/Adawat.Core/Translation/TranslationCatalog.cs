@@ -9,7 +9,7 @@ public sealed record TranslationLanguage(string Code, string Name, bool Rtl);
 public sealed record TranslationPackFile(string Name, string Url, long Size, string Sha256 = "", string BlobSha1 = "");
 
 /// <summary>One direction (source → target) of an offline OPUS-MT model.</summary>
-public sealed record TranslationPack(string Id, string Source, string Target, ulong SizeBytes, IReadOnlyList<TranslationPackFile> Files)
+public sealed record TranslationPack(string Id, string Source, string Target, ulong SizeBytes, IReadOnlyList<TranslationPackFile> Files, string? TargetLanguageToken = null)
 {
     public string Title => $"{TranslationCatalog.Name(Source)} → {TranslationCatalog.Name(Target)}";
     public string ShortTitle => $"{TranslationCatalog.Name(Source)} to {TranslationCatalog.Name(Target)}";

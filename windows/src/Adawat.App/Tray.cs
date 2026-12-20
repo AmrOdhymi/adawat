@@ -20,16 +20,18 @@ public static class Tray
     internal static ContextMenu AppMenu()
     {
         var menu = UI.Menu();
-        menu.Items.Add(Entry("Network Usage", NetworkWindow.Present, "\uE968"));
-        menu.Items.Add(Entry("Network Programs", NetworkProgramsWindow.Present, "\uE774"));
-        menu.Items.Add(Entry("Music", MusicWindow.Present, "\uE8D6"));
-        menu.Items.Add(Entry("Translate", TranslationWindow.Present, "\uE8C1"));
-        menu.Items.Add(Entry("Translate Screen", ScreenTranslateOverlayWindow.Launch, "\uE774"));
-        menu.Items.Add(Entry("Quick Wheel", () =>
+        var tools = UI.MenuSubmenu("Tools", "\uE90F");
+        tools.Items.Add(Entry("Network Usage", NetworkWindow.Present, "\uE968"));
+        tools.Items.Add(Entry("Network Programs", NetworkProgramsWindow.Present, "\uE774"));
+        tools.Items.Add(Entry("Music", MusicWindow.Present, "\uE8D6"));
+        tools.Items.Add(Entry("Translate", TranslationWindow.Present, "\uE8C1"));
+        tools.Items.Add(Entry("Translate Screen", ScreenTranslateOverlayWindow.Launch, "\uE774"));
+        tools.Items.Add(Entry("Quick Wheel", () =>
         {
             if (Native.GetCursorPos(out var cursor))
                 QuickWheel.ShowAt(new Point(cursor.X, cursor.Y));
         }, "\uE8B7"));
+        menu.Items.Add(tools);
         menu.Items.Add(new Separator());
         menu.Items.Add(Entry("New Float", () => Floats.Create([]), "\uE840"));
         var closeFloats = Entry("Close All Floats", Floats.CloseAll, "\uE8BB");

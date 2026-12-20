@@ -49,7 +49,7 @@ public sealed class Settings
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
     public static readonly IReadOnlyList<string> QuickToolIds =
-        ["screenshot", "bluetooth", "make_qr", "read_qr", "keyboard_swap", "launcher", "notepad", "clipboard", "documents", "screen_text", "translate", "screen_translate", "spellcheck", "color_picker"];
+        ["screenshot", "bluetooth", "make_qr", "read_qr", "keyboard_swap", "launcher", "notepad", "clipboard", "documents", "screen_text", "translate", "screen_translate", "spellcheck", "color_picker", "record_screen"];
 
     public static readonly IReadOnlyList<string> TaskbarWidgetIds = ["network", "music", "sensors"];
 
@@ -567,6 +567,14 @@ public sealed class Settings
             EnabledQuickTools ??= [];
             if (!EnabledQuickTools.Contains("color_picker")) { EnabledQuickTools.Add("color_picker"); changed = true; }
             QuickToolsVersion = 4;
+            changed = true;
+        }
+
+        if (QuickToolsVersion < 5)
+        {
+            EnabledQuickTools ??= [];
+            if (!EnabledQuickTools.Contains("record_screen")) { EnabledQuickTools.Add("record_screen"); changed = true; }
+            QuickToolsVersion = 5;
             changed = true;
         }
 

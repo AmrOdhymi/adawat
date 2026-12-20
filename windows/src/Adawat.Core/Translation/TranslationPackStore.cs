@@ -243,7 +243,18 @@ public sealed class TranslationPackStore : IDisposable
         });
 
         lock (runtime.Lock) runtime.Task = task;
-        await task.ConfigureAwait(false);
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        finally
+        {
+            cts.Dispose();
+            lock (runtime.Lock)
+            {
+                if (ReferenceEquals(runtime.Task, task)) runtime.Task = null;
+            }
+        }
     }
 
     private async Task DownloadCoreAsync(TranslationPack pack, Runtime runtime, CancellationToken ct, Action<PackState, long, string?> report)

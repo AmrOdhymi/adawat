@@ -31,8 +31,37 @@
     <None Include="..\..\tools\PawnIO_setup.exe" Link="PawnIO_setup.exe" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\PawnIO-LICENSE.txt" Link="Licenses\PawnIO-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <PropertyGroup>
+    <AdawatFfmpegRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</AdawatFfmpegRid>
+    <AdawatFfmpegRid Condition="'$(AdawatFfmpegRid)' == ''">win-x64</AdawatFfmpegRid>
+    <AdawatFfmpegDir>$(MSBuildProjectDirectory)\..\..\build\ffmpeg\$(AdawatFfmpegRid)</AdawatFfmpegDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Bundled media tools: copied to tools\ next to Adawat.exe for normal builds and published installers.
+         The binaries are fetched by windows/tools/fetch-ffmpeg.ps1 (not committed because they are large). -->
+    <None Include="$(AdawatFfmpegDir)\ffmpeg.exe" Link="tools\ffmpeg.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('$(AdawatFfmpegDir)\ffmpeg.exe')" />
+    <None Include="$(AdawatFfmpegDir)\ffprobe.exe" Link="tools\ffprobe.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('$(AdawatFfmpegDir)\ffprobe.exe')" />
+    <None Include="$(AdawatFfmpegDir)\LICENSE.txt" Link="tools\ffmpeg-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('$(AdawatFfmpegDir)\LICENSE.txt')" />
+  </ItemGroup>
   <ItemGroup>
     <Resource Include="..\..\assets\Adawat.ico" Link="Assets\Adawat.ico" />
     <Resource Include="..\..\assets\AppIcon-256.png" Link="Assets\AppIcon-256.png" />
   </ItemGroup>
+  <!-- Work around a .NET 10 SDK incremental publish bug: when GenerateSingleFileBundle is skipped as
+       up-to-date, the files it excluded from the bundle (native libraries and content such as FFmpeg,
+       dictionaries and licenses) never return to ResolvedFileToPublish, so the publish cleanup target
+       deletes them on the next publish. Invalidating the bundle cache before each single-file publish
+       forces the bundle step (and its excluded-file list) to run so the output stays complete. -->
+  <Target Name="ForceSingleFileBundleOnPublish"
+          BeforeTargets="_ComputeFilesToBundle"
+          Condition="'$(PublishSingleFile)' == 'true' and '$(_GenerateSingleFileBundlePropertyInputsCache)' != ''">
+    <Delete Files="$(_GenerateSingleFileBundlePropertyInputsCache)" Condition="Exists('$(_GenerateSingleFileBundlePropertyInputsCache)')" />
+  </Target>
+  <!-- Building or publishing without the bundled media tools would produce an app/installer whose
+       screen recorder cannot start. Fail early instead of silently leaving tools\ out. -->
+  <Target Name="VerifyBundledFfmpeg" BeforeTargets="Build;Publish">
+    <Error Condition="!Exists('$(AdawatFfmpegDir)\ffmpeg.exe')" Text="FFmpeg is missing for $(AdawatFfmpegRid). Run windows/tools/fetch-ffmpeg.ps1 -Runtime $(AdawatFfmpegRid) before building or publishing." />
+    <Error Condition="!Exists('$(AdawatFfmpegDir)\ffprobe.exe')" Text="ffprobe is missing for $(AdawatFfmpegRid). Run windows/tools/fetch-ffmpeg.ps1 -Runtime $(AdawatFfmpegRid) before building or publishing." />
+    <Error Condition="!Exists('$(AdawatFfmpegDir)\LICENSE.txt')" Text="The FFmpeg license is missing for $(AdawatFfmpegRid). Run windows/tools/fetch-ffmpeg.ps1 -Runtime $(AdawatFfmpegRid) before building or publishing." />
+  </Target>
 </Project>

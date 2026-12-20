@@ -82,6 +82,7 @@ public static class Snapshots
                 "network" => NetworkWindow.Make(),
                 "network-programs" => NetworkProgramsWindow.Make(),
                 "music" => MusicWindow.Make(),
+                "recorder" => ScreenRecorderWindow.MakePreview(),
                 _ => ToolWindows.Make(name, files),
             };
             if (window == null && element == null) { Console.Error.WriteLine($"No window {name}. Known: {string.Join(" ", ToolWindows.Names)}"); return 2; }

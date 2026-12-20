@@ -29,7 +29,9 @@ public static class NotepadWindow
     private static readonly string FilePath = Path.Combine(Settings.Folder, "notes.json");
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private static readonly object Gate = new();
+    private static readonly object SaveGate = new();
     private static List<NoteEntry>? _cache;
+    private static long _saveVersion;
 
     public static void Present()
     {
@@ -53,9 +55,8 @@ public static class NotepadWindow
             FontSize = 13.5,
             Padding = new Thickness(10, 4, 10, 4),
             VerticalContentAlignment = VerticalAlignment.Center,
-            FontFamily = Theme.Font,
             FlowDirection = Theme.Direction,
-        };
+        }.Font("Theme.Font");
 
         var itemsPanel = new StackPanel();
         var visibleCards = new List<(string Id, Border Card, Action Open)>();
@@ -337,6 +338,7 @@ public static class NotepadWindow
         {
             window.Dispatcher.BeginInvoke(() =>
             {
+                if (WindowLifecycle.IsClosingOrClosed(window)) return;
                 notes = t.Status == TaskStatus.RanToCompletion ? t.Result : [];
                 RefreshList(searchBox.Text);
             });
@@ -396,10 +398,9 @@ public static class NotepadWindow
             FontWeight = FontWeights.SemiBold,
             Padding = new Thickness(8, 4, 8, 4),
             VerticalContentAlignment = VerticalAlignment.Center,
-            FontFamily = Theme.Font,
             FlowDirection = initialDir,
             Margin = new Thickness(0, 0, 0, 8)
-        };
+        }.Font("Theme.Font");
         stack.Children.Add(UI.FieldRow("Title", titleBox, 60));
 
         var contentBox = new TextBox
@@ -412,10 +413,9 @@ public static class NotepadWindow
             TextWrapping = TextWrapping.Wrap,
             VerticalContentAlignment = VerticalAlignment.Top,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            FontFamily = Theme.Font,
             FlowDirection = initialDir,
             Margin = new Thickness(0, 4, 0, 8)
-        };
+        }.Font("Theme.Font");
         var contentLoading = new ProgressBar { IsIndeterminate = true, Height = 3, Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed };
         stack.Children.Add(contentLoading);
         stack.Children.Add(contentBox);
@@ -682,6 +682,18 @@ public static class NotepadWindow
             if (_cache != null) return _cache.Select(Clone).ToList();
             try
             {
+                if (Directory.Exists(Settings.Folder))
+                {
+                    var cutoff = DateTime.UtcNow.AddMinutes(-5);
+                    foreach (var tmp in Directory.EnumerateFiles(Settings.Folder, "notes.json*.tmp"))
+                    {
+                        try { if (File.GetLastWriteTimeUtc(tmp) < cutoff) File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    }
+                }
+            }
+            catch { }
+            try
+            {
                 if (File.Exists(FilePath))
                 {
                     var list = JsonSerializer.Deserialize<List<NoteEntry>>(File.ReadAllText(FilePath), JsonOptions);
@@ -697,20 +709,33 @@ public static class NotepadWindow
     private static void SaveNotes(List<NoteEntry> list)
     {
         List<NoteEntry> snapshot;
+        long version;
         lock (Gate)
         {
             _cache = list.Select(Clone).ToList();
             snapshot = _cache.Select(Clone).ToList();
+            version = ++_saveVersion;
         }
         Task.Run(() =>
         {
             try
             {
-                Directory.CreateDirectory(Settings.Folder);
                 var json = JsonSerializer.Serialize(snapshot, JsonOptions);
-                var tmp = FilePath + ".tmp";
-                File.WriteAllText(tmp, json);
-                File.Move(tmp, FilePath, overwrite: true);
+                lock (SaveGate)
+                {
+                    if (Volatile.Read(ref _saveVersion) != version) return;
+                    Directory.CreateDirectory(Settings.Folder);
+                    var tmp = $"{FilePath}.{version}.tmp";
+                    try
+                    {
+                        File.WriteAllText(tmp, json);
+                        File.Move(tmp, FilePath, overwrite: true);
+                    }
+                    finally
+                    {
+                        try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                    }
+                }
             }
             catch (Exception ex) { Log.Write($"Failed to save notes: {ex}"); }
         });

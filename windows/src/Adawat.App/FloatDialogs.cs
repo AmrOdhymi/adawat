@@ -74,7 +74,7 @@ internal sealed class SingleRenameWindow : Window
         ResizeMode = ResizeMode.NoResize;
         SizeToContent = SizeToContent.WidthAndHeight;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        FontFamily = Theme.Font;
+        this.Font("Theme.Font");
         FlowDirection = Theme.Direction;
 
         var stack = new StackPanel { Margin = new Thickness(20), Width = 340 };
@@ -86,10 +86,9 @@ internal sealed class SingleRenameWindow : Window
         {
             Text = baseName,
             FontSize = 13,
-            FontFamily = Theme.Font,
             Padding = new Thickness(8, 6, 8, 6),
             Margin = new Thickness(0, 0, 0, 16),
-        };
+        }.Font("Theme.Font");
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var cancel = UI.Button("Cancel", Close);
@@ -190,7 +189,7 @@ internal sealed class BatchRenameWindow : Window
         Width = 560;
         Height = 520;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        FontFamily = Theme.Font;
+        this.Font("Theme.Font");
         FlowDirection = Theme.Direction;
 
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 16), LastChildFill = false };
@@ -470,7 +469,7 @@ internal sealed class PropertiesWindow : Window
         Width = 420;
         SizeToContent = SizeToContent.Height;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        FontFamily = Theme.Font;
+        this.Font("Theme.Font");
         FlowDirection = Theme.Direction;
 
         var stack = new StackPanel { Margin = new Thickness(22) };

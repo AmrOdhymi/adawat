@@ -36,7 +36,7 @@ public sealed class QrResultWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Width = 440;
         SizeToContent = SizeToContent.Height;
-        FontFamily = Theme.Font;
+        this.Font("Theme.Font");
         FlowDirection = Theme.Direction;
 
         var isArabic = text.Any(c => c >= 0x0600 && c <= 0x06FF);
@@ -84,12 +84,11 @@ public sealed class QrResultWindow : Window
             MinHeight = 60,
             Padding = new Thickness(10, 8, 10, 8),
             FontSize = 13,
-            FontFamily = Theme.Font,
             FlowDirection = isArabic ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
             Background = Theme.Field,
             BorderThickness = new Thickness(0),
             Margin = new Thickness(0, 0, 0, 12)
-        };
+        }.Font("Theme.Font");
         stack.Children.Add(textBox);
 
         // ── Actions ──

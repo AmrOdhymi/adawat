@@ -83,7 +83,7 @@ public sealed class TextOverlayWindow : Window
         {
             BorderBrush = Theme.Accent,
             BorderThickness = new Thickness(2),
-            Background = new SolidColorBrush(Color.FromArgb(0x24, Theme.AccentColor.R, Theme.AccentColor.G, Theme.AccentColor.B)),
+            Background = Theme.AccentTint(0x24),
             Visibility = Visibility.Collapsed,
             IsHitTestVisible = false,
         }.Radius("Theme.RadiusSmall");
@@ -172,6 +172,13 @@ public sealed class TextOverlayWindow : Window
         MouseUp += OnMouseUp;
         KeyDown += (_, e) => { if (e.Key == Key.Escape) { Close(); e.Handled = true; } };
         MouseRightButtonUp += (_, _) => Close();
+        Theme.Changed += OnThemeChanged;
+        Closed += (_, _) => Theme.Changed -= OnThemeChanged;
+    }
+
+    private void OnThemeChanged()
+    {
+        if (_hoveredBox?.Effect is DropShadowEffect shadow) shadow.Color = Theme.AccentColor;
     }
 
     // ── OCR ──
@@ -233,10 +240,9 @@ public sealed class TextOverlayWindow : Window
             region.Bounds.Width * _scaleX,
             region.Bounds.Height * _scaleY);
 
-        var accent = Theme.AccentColor;
-        var accentFill = new SolidColorBrush(Color.FromArgb(0x30, accent.R, accent.G, accent.B));
-        var hoverFill = new SolidColorBrush(Color.FromArgb(0x55, accent.R, accent.G, accent.B));
-        var borderBrush = new SolidColorBrush(Color.FromArgb(0x90, accent.R, accent.G, accent.B));
+        var accentFill = Theme.AccentTint(0x30);
+        var hoverFill = Theme.AccentTint(0x55);
+        var borderBrush = Theme.AccentTint(0x90);
 
         var box = new Border
         {
@@ -251,10 +257,10 @@ public sealed class TextOverlayWindow : Window
                 Content = new TextBlock
                 {
                     Text = region.Text.Length > 120 ? region.Text[..120] + "…" : region.Text,
-                    FontFamily = Theme.Font, FontSize = 12,
+                    FontSize = 12,
                     TextWrapping = TextWrapping.Wrap, MaxWidth = 360,
                     FlowDirection = IsArabic(region.Text) ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
-                },
+                }.Font("Theme.Font"),
                 Placement = System.Windows.Controls.Primitives.PlacementMode.Mouse,
             },
             Tag = region.Text,

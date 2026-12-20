@@ -93,6 +93,7 @@ public static class VisualizerWindow
         string? image = null;
         BitmapSource? picture = null;
         var shape = VisualizerShape.Landscape;
+        var colorPicked = false;
         var color = Theme.AccentColor;
         var window = new ToolWindow("Audio Visualizer", 480);
         var stack = new StackPanel();
@@ -112,7 +113,17 @@ public static class VisualizerWindow
         var imageButton = UI.Button("Choose Image…", () => { });
         var imageRow = UI.Row("Image", imageButton, 34);
         imageRow.Visibility = Visibility.Collapsed;
-        var colorRow = UI.Row("Color", ColorWell.Make(color, c => { color = c; Update(); }), 34);
+        var colorWell = ColorWell.Make(color, c => { color = c; colorPicked = true; Update(); });
+        var colorRow = UI.Row("Color", colorWell, 34);
+        void SyncColorToTheme()
+        {
+            if (colorPicked) return;
+            color = Theme.AccentColor;
+            if (colorWell.Background is SolidColorBrush swatch) swatch.Color = color;
+            Update();
+        }
+        Theme.Changed += SyncColorToTheme;
+        window.Closed += (_, _) => Theme.Changed -= SyncColorToTheme;
         stack.Children.Add(UI.Row("Style", UI.Picker([(false, "Waveform"), (true, "Still image")], false, v =>
         {
             still = v;
@@ -210,7 +221,7 @@ public static class ChannelsWindow
             var badge = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Background = Theme.AccentSoft, HorizontalAlignment = HorizontalAlignment.Left,
                                      Child = new TextBlock { Text = channel == 0 ? (stereo ? "L" : "M") : "R", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Theme.Ink, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
             row.Children.Add(badge);
-            var wave = new Timeline(media, 44) { Levels = [], WaveBrush = new SolidColorBrush(Color.FromArgb(0x59, Theme.Ink.Color.R, Theme.Ink.Color.G, Theme.Ink.Color.B)), ShowPlayhead = false };
+            var wave = new Timeline(media, 44) { Levels = [], WaveBrush = Theme.InkTint(0x59), ShowPlayhead = false };
             wave.Pressed = (_, _) => true;
             wave.Dragged = _ => { };
             Grid.SetColumn(wave, 1);
@@ -239,7 +250,7 @@ public static class ChannelsWindow
             ((TextBlock)content.Children[0]).Text = preview.Playing == "output" ? "" : "";
             ((TextBlock)content.Children[^1]).Text = L10n.T(preview.Playing == "output" ? "Stop" : "Play Output");
         };
-        window.Closed += (_, _) => preview.Stop();
+        window.Closed += (_, _) => preview.Dispose();
         window.Loaded += async (_, _) =>
         {
             waves[0].Levels = await Task.Run(() => MediaOps.Waveform(media.File, 160, stereo ? 0 : null));
@@ -337,17 +348,17 @@ public static class BleepWindow
             reset.IsEnabled = save.IsEnabled = bleeped.IsEnabled = sections.Count > 0;
             layer.InvalidateVisual();
         }
-        var trackBrush = new SolidColorBrush(Color.FromArgb(0x0D, Theme.Ink.Color.R, Theme.Ink.Color.G, Theme.Ink.Color.B));
+        var trackBrush = Theme.InkTint(0x0D);
         layer.Overlay = (dc, w, h) =>
         {
-            dc.DrawRoundedRectangle(trackBrush, null, new Rect(0, 0, w, h), 7, 7);
+            dc.DrawRoundedRectangle(trackBrush, null, new Rect(0, 0, w, h), Theme.SmallRadiusValue, Theme.SmallRadiusValue);
             foreach (var s in sections)
             {
                 var x1 = layer.XAt(s.Start);
                 var x2 = layer.XAt(s.End);
                 var rect = new Rect(x1, 0, Math.Max(8, x2 - x1), h);
                 var fill = Color.FromArgb((byte)(s == selected ? 0xD9 : 0x99), Theme.AccentColor.R, Theme.AccentColor.G, Theme.AccentColor.B);
-                dc.DrawRoundedRectangle(new SolidColorBrush(fill), null, rect, 6, 6);
+                dc.DrawRoundedRectangle(new SolidColorBrush(fill), null, rect, Theme.SmallRadiusValue, Theme.SmallRadiusValue);
                 dc.DrawRoundedRectangle(Theme.OnAccent, null, new Rect(rect.X + 4, h / 2 - 7, 2, 14), 1, 1);
                 dc.DrawRoundedRectangle(Theme.OnAccent, null, new Rect(rect.Right - 6, h / 2 - 7, 2, 14), 1, 1);
                 var text = new FormattedText(L10n.T("Bleep"), CultureInfo.CurrentUICulture, Theme.Direction, new Typeface(Theme.Font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 10, Theme.OnAccent, 1.0);
@@ -422,7 +433,7 @@ public static class BleepWindow
             ((TextBlock)content.Children[0]).Text = preview.Playing == "bleeped" ? "" : "";
             ((TextBlock)content.Children[^1]).Text = L10n.T(preview.Playing == "bleeped" ? "Stop" : "With Bleeps");
         };
-        window.Closed += (_, _) => preview.Stop();
+        window.Closed += (_, _) => preview.Dispose();
         save.Click += (_, _) =>
         {
             var ranges = sections.Select(s => (s.Start, s.End)).OrderBy(r => r.Start).ToList();

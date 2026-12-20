@@ -126,6 +126,61 @@ internal static partial class Native
 
     public const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
 
+    /// <summary>Moves the cursor to physical screen pixels on the virtual desktop.</summary>
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetCursorPos(int x, int y);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetForegroundWindow(IntPtr window);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr WindowFromPoint(POINT point);
+
+    public const uint GA_ROOT = 2;
+
+    [LibraryImport("user32.dll")]
+    public static partial IntPtr GetAncestor(IntPtr window, uint flags);
+
+    public const uint INPUT_MOUSE = 0, MOUSEEVENTF_WHEEL = 0x0800, MOUSEEVENTF_HWHEEL = 0x1000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT
+    {
+        public int Dx, Dy;
+        public uint MouseData, Flags, Time;
+        public IntPtr ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT
+    {
+        public uint Type;
+        public MOUSEINPUT Mouse;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint count, INPUT[] inputs, int size);
+
+    /// <summary>
+    /// Sends one mouse-wheel notch. Vertical uses a negative delta to scroll down; horizontal
+    /// uses a positive delta to scroll right. The target window is the one under the cursor.
+    /// </summary>
+    public static bool SendMouseWheel(bool horizontal, int delta)
+    {
+        var input = new INPUT
+        {
+            Type = INPUT_MOUSE,
+            Mouse = new MOUSEINPUT
+            {
+                MouseData = unchecked((uint)delta),
+                Flags = horizontal ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL,
+            },
+        };
+        return SendInput(1, [input], Marshal.SizeOf<INPUT>()) == 1;
+    }
+
     /// <summary>Keeps a window out of screen captures, including GDI BitBlt of the desktop.</summary>
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -186,6 +241,7 @@ internal static partial class Native
     public static partial int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
     public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_DEFAULT = 0, DWMWCP_DONOTROUND = 1, DWMWCP_ROUND = 2, DWMWCP_ROUNDSMALL = 3, DWMWA_USE_IMMERSIVE_DARK_MODE = 20, DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    public const int DWMWA_BORDER_COLOR = 34, DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
 
     [LibraryImport("winmm.dll", EntryPoint = "PlaySoundW")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -249,6 +305,13 @@ internal static partial class Native
     {
         var preference = small ? DWMWCP_ROUNDSMALL : DWMWCP_ROUND;
         DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, ref preference, sizeof(int));
+    }
+
+    /// <summary>Removes the 1px DWM frame outline that Windows 11 draws around rounded windows.</summary>
+    public static void RemoveWindowBorder(IntPtr window)
+    {
+        var color = DWMWA_COLOR_NONE;
+        DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, ref color, sizeof(int));
     }
 
     /// <summary>Asks DWM to draw the native frame in dark mode, matching the app surface.</summary>

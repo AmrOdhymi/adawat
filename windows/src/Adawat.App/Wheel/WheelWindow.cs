@@ -132,7 +132,7 @@ public sealed class WheelWindow : Window
     // Petals are redrawn as the hover moves; were they hit-testable, the element under the pointer would vanish mid-drag and
     // Windows would show "no drop". The steady background takes the drag, and the angle decides the petal.
     private readonly Canvas _petals = new() { Width = WheelGeometry.Size, Height = WheelGeometry.Size, IsHitTestVisible = false };
-    private readonly TextBlock _center = new() { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Ink, MaxWidth = 64 };
+    private readonly TextBlock _center = new TextBlock() { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Ink, MaxWidth = 64 }.Font("Theme.LabelFont");
     private readonly Border _centerPill;
     private readonly StackPanel _modeBar;
     private readonly List<ModeChip> _modeChips = [];
@@ -208,13 +208,12 @@ public sealed class WheelWindow : Window
         {
             var text = new TextBlock
             {
-                FontFamily = Theme.LabelFont,
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Theme.Muted,
                 TextAlignment = TextAlignment.Center,
                 IsHitTestVisible = false,
-            };
+            }.Font("Theme.LabelFont");
             var chip = new Border
             {
                 Child = text,
@@ -680,7 +679,6 @@ public sealed class WheelWindow : Window
             _center.Foreground = Theme.Danger;
             _centerPill.Background = Theme.DangerSoft;
             _centerPill.BorderBrush = Theme.Danger;
-            _center.FontFamily = Theme.LabelFont;
             _center.FontSize = 11;
             _center.FontWeight = FontWeights.Bold;
         }
@@ -694,7 +692,6 @@ public sealed class WheelWindow : Window
             _center.Foreground = Theme.Ink;
             _centerPill.Background = Theme.Hub;
             _centerPill.BorderBrush = Theme.Line;
-            _center.FontFamily = Theme.LabelFont;
             _center.FontSize = isTool || current == null ? 10 : 13;
             _center.FontWeight = isTool || current == null ? FontWeights.SemiBold : FontWeights.Medium;
         }
@@ -727,11 +724,11 @@ public sealed class WheelWindow : Window
                 Padding = new Thickness(2, 1, 2, 1), IsHitTestVisible = false,
                 Child = new TextBlock
                 {
-                    Text = text, FontFamily = Theme.LabelFont, FontWeight = FontWeights.SemiBold,
+                    Text = text, FontWeight = FontWeights.SemiBold,
                     FontSize = WheelGeometry.LabelFontSize(text, count, count > 8 ? 12.5 : 14.5), Foreground = color,
                     HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center,
                     MaxWidth = width, TextTrimming = TextTrimming.CharacterEllipsis, FlowDirection = Theme.Direction,
-                },
+                }.Font("Theme.LabelFont"),
             };
         }
         // Icon-only petals: the operation name appears in the centre hub on hover, and a padded

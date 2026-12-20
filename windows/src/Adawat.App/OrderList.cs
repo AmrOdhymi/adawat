@@ -80,14 +80,13 @@ internal sealed class OrderList : StackPanel
             Margin = new Thickness(0, 0, 0, 5),
             Padding = new Thickness(10, 0, 10, 0),
             BorderThickness = new Thickness(1),
-            CornerRadius = Theme.SmallRadius,
             Background = Theme.Field,
             BorderBrush = Theme.Line,
             Cursor = Cursors.SizeAll,
             Child = grid,
             AllowDrop = true,
             ToolTip = "Drag to reorder",
-        };
+        }.Radius("Theme.RadiusSmall");
 
         row.MouseLeftButtonDown += (_, e) =>
         {
