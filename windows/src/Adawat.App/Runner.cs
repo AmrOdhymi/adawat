@@ -24,7 +24,8 @@ public static class Runner
     {
         if (ShuttingDown) return;
         var hud = Hud.Shared;
-        hud.ShowMessage($"{operation.Title}…", Hud.Style.Working);
+        var ownsFeedback = operation.OwnsFeedback;
+        if (!ownsFeedback) hud.ShowMessage($"{operation.Title}…", Hud.Style.Working);
         var dispatcher = Application.Current.Dispatcher;
         var context = new OperationContext(
             text => { if (!ShuttingDown) dispatcher.BeginInvoke(() => hud.Update(text)); },
@@ -33,7 +34,7 @@ public static class Runner
         {
             var outputs = await Task.Run(() => operation.Run(files, context));
             // The app may have started exiting while the work ran; do not touch windows after that.
-            if (ShuttingDown) return;
+            if (ShuttingDown || ownsFeedback) return;
             var message = context.Message ?? outputs.Count switch
             {
                 0 => $"{operation.Title} done",

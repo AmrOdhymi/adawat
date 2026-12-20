@@ -9,7 +9,30 @@ public static class PdfPrinter
 {
     private static readonly string UserData = Path.Combine(Settings.Folder, "WebView2");
 
-    public static Task Print(string html, string output, bool landscape = false)
+    public static async Task Print(string html, string output, bool landscape = false)
+    {
+        if (!WebView2Runtime.IsInstalled)
+            await WebView2Runtime.EnsureInstalledAsync().ConfigureAwait(false);
+        try
+        {
+            await PrintOnce(html, output, landscape).ConfigureAwait(false);
+        }
+        catch (WebView2RuntimeNotFoundException)
+        {
+            // The runtime can disappear or be unregistered between the check and the first use.
+            await WebView2Runtime.EnsureInstalledAsync().ConfigureAwait(false);
+            try
+            {
+                await PrintOnce(html, output, landscape).ConfigureAwait(false);
+            }
+            catch (WebView2RuntimeNotFoundException)
+            {
+                throw new AdawatException("Microsoft Edge WebView2 is needed to make PDFs. Install it from https://developer.microsoft.com/microsoft-edge/webview2/ and try again.");
+            }
+        }
+    }
+
+    private static Task PrintOnce(string html, string output, bool landscape)
     {
         var done = new TaskCompletionSource();
         var thread = new Thread(() =>
@@ -24,9 +47,7 @@ public static class PdfPrinter
                 }
                 catch (Exception e)
                 {
-                    done.SetException(e is WebView2RuntimeNotFoundException
-                        ? new AdawatException("Microsoft Edge WebView2 is needed to make PDFs. Install it from microsoft.com/edge/webview2.")
-                        : e);
+                    done.SetException(e);
                 }
                 finally
                 {

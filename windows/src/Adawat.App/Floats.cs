@@ -461,49 +461,19 @@ header.Children.Add(closeBtn);
         FloatDialogs.ShowProperties(this, targets);
     }
 
-    private void SendToBluetooth(IReadOnlyList<string>? specificTargets = null)
+    private async void SendToBluetooth(IReadOnlyList<string>? specificTargets = null)
     {
         var targets = specificTargets ?? Targets();
         if (targets.Count == 0) return;
 
         try
         {
-            var handle = new WindowInteropHelper(this).Handle;
-            if (BluetoothSender.Send(handle, targets))
-            {
-                Hud.Shared.ShowMessage(L10n.T("Send to Bluetooth device"), Hud.Style.Success);
-                return;
-            }
-
-            var data = new DataObject(DataFormats.FileDrop, targets.ToArray());
-            System.Windows.Clipboard.SetDataObject(data, true);
-
-            var sendToPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Windows\SendTo");
-            string? btShortcut = null;
-            if (Directory.Exists(sendToPath))
-            {
-                btShortcut = Directory.GetFiles(sendToPath, "*Bluetooth*").FirstOrDefault();
-            }
-
-            if (!string.IsNullOrEmpty(btShortcut) && File.Exists(btShortcut))
-            {
-                var args = string.Join(" ", targets.Select(t => $"\"{t}\""));
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = btShortcut,
-                    Arguments = args,
-                    UseShellExecute = true
-                });
-                Hud.Shared.ShowMessage(L10n.T("Send to Bluetooth device"), Hud.Style.Success);
-                return;
-            }
-
-            Process.Start(new ProcessStartInfo("fsquirt.exe", "-send") { UseShellExecute = true });
-            Hud.Shared.ShowMessage(L10n.T("Send to Bluetooth device"), Hud.Style.Success);
+            await BluetoothSender.SendFilesAsync(targets, this);
         }
         catch (Exception ex)
         {
-            Hud.Shared.ShowMessage(ex.Message, Hud.Style.Failure);
+            Log.Write($"Bluetooth send error: {ex}");
+            Hud.Shared.ShowMessage(L10n.T("Couldn't send over Bluetooth."), Hud.Style.Failure);
         }
     }
 

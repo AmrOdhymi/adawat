@@ -39,7 +39,7 @@ public sealed class ScreenshotPreviewWindow : Window
         ShowInTaskbar = true;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         MaxWidth = 840;
-        MaxHeight = 640;
+        MaxHeight = 700;
         SizeToContent = SizeToContent.WidthAndHeight;
         this.Font("Theme.Font");
         FlowDirection = Theme.Direction;
@@ -177,6 +177,27 @@ public sealed class ScreenshotPreviewWindow : Window
 
         stack.Children.Add(actionsGrid);
 
+        // In-app image tools on a temp copy of the screenshot.
+        var toolsLabel = UI.Text(L10n.T("Edit with Adawat"), 11.5, FontWeights.SemiBold, Theme.Muted);
+        toolsLabel.Margin = new Thickness(0, 14, 0, 6);
+        stack.Children.Add(toolsLabel);
+        var toolsPanel = new WrapPanel();
+        void AddTool(string label, string icon, string toolName)
+        {
+            var button = UI.Button(L10n.T(label), () => OnTool(toolName), primary: false, icon: icon);
+            button.Margin = new Thickness(0, 0, 8, 8);
+            button.ToolTip = L10n.T($"Open {label} on this screenshot");
+            toolsPanel.Children.Add(button);
+        }
+        AddTool("Edit Photo", Catalog.Icons.Edit, "edit");
+        AddTool("Annotate", Catalog.Icons.Annotate, "annotate");
+        AddTool("Crop", Catalog.Icons.Crop, "crop");
+        AddTool("Add Background", Catalog.Icons.Background, "frame");
+        AddTool("Redact", Catalog.Icons.Redact, "redact");
+        AddTool("Compress", Catalog.Icons.Compress, "compress");
+        AddTool("Edit Metadata", Catalog.Icons.Metadata, "metadata");
+        stack.Children.Add(toolsPanel);
+
         root.Child = stack;
         Content = root;
 
@@ -225,6 +246,12 @@ public sealed class ScreenshotPreviewWindow : Window
     {
         WindowLifecycle.CloseOnce(this);
         ScreenCapture.OpenInEditor(_bitmap);
+    }
+
+    private void OnTool(string toolName)
+    {
+        WindowLifecycle.CloseOnce(this);
+        ScreenCapture.OpenWithTool(_bitmap, toolName);
     }
 }
 

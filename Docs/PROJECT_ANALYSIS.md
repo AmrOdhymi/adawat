@@ -95,7 +95,7 @@
 | **Facade** | `Runner`, `MediaUI`, `UI`, `Theme` | تبسيط تشغيل العمليات وبناء الواجهات. |
 | **Adapter / Wrapper** | `ProcessRunner`, `ImageEngine`, `MediaProbe`, `PdfOps`, `Office` | تغليف أدوات ومكتبات خارجية خلف واجهات ثابتة. |
 | **Strategy** | `CompressTarget`, `FrameBackground`, `DocumentTarget`, `MediaFormat` | خيارات قابلة للتبديل داخل العمليات. |
-| **Interop / PInvoke** | `Native`, `ShareUI`, `BluetoothSender`, `ShellThumbnail` | استدعاء Win32 وWinRT وCOM. |
+| **Interop / PInvoke** | `Native`, `ShareUI`, `BluetoothSender`, `ObexClient`, `ShellThumbnail` | استدعاء Win32 وWinRT وCOM. |
 
 ### 2.3 إدارة الحالة والخيوط
 
@@ -193,6 +193,7 @@ adawat/
       │     ├─ Clipboard.cs
       │     ├─ FlowHtml.cs
       │     ├─ PdfPrinter.cs
+      │     ├─ WebView2Runtime.cs
       │     ├─ QrDrawing.cs
       │     ├─ Recognition.cs
       │     └─ Rtf.cs
@@ -218,6 +219,9 @@ adawat/
       │  ├─ ShareUI.cs
       │  ├─ ShellThumbnail.cs
       │  ├─ BluetoothSender.cs
+      │  ├─ ObexClient.cs
+      │  ├─ RfcommStream.cs
+      │  ├─ BluetoothPickerWindow.cs
       │  ├─ ClipboardWindow.cs
       │  ├─ NotepadWindow.cs
       │  ├─ QuickLauncherWindow.cs
@@ -305,7 +309,7 @@ adawat/
 | `soffice` (LibreOffice) | تحويل `.doc` القديم و`.ppt`/`.odp` عندما لا يوجد Office. | مسار التثبيت القياسي ثم `PATH` |
 | Microsoft Word / PowerPoint (COM) | تحويل المستندات القديمة والعروض عندما تكون مثبتة. | `Type.GetTypeFromProgID` |
 | Windows OCR Language Packs | التعرف على النص (OCR) بما فيه العربية. | `Windows.Media.Ocr` |
-| WebView2 Runtime | طباعة HTML إلى PDF. | `CoreWebView2Environment.GetAvailableBrowserVersionString()` |
+| WebView2 Runtime | طباعة HTML إلى PDF؛ يُنزَّل ويثبَّت تلقائياً عند غيابه وقت الحاجة. | `CoreWebView2Environment.GetAvailableBrowserVersionString()` |
 | Inno Setup 6 | بناء المثبّت (على جهاز Windows). | سكربت البناء |
 
 ### 4.4 البناء والنشر
@@ -357,7 +361,7 @@ adawat/
 | `Settings.cs` | إعدادات المستخدم وحفظها JSON. | `Settings.Current`, `Save`, `Load`, `OutputLocation`, `CompressPreset`, `ModifierKey` |
 | `Output.cs` | تحديد مجلد النتائج وأسماء فريدة وعدم المساس بالأصل. | `Directory`, `PathFor`, `Named`, `Unique`, `Temp` |
 | `FileKind.cs` | تصنيف الملفات حسب الامتداد. | `FileKind`, `FileKinds.Ext`, `Of`, `Kinds`, `CommonKind` |
-| `FileActions.cs` | الإجراءات الستة (Share/Float/Copy/Move/Copy Path/Terminal) مع hooks. | `ShareHandler`, `FloatHandler`, `ChooseFolder` |
+| `FileActions.cs` | الإجراءات (Share/Bluetooth/Float/Copy/Move/Copy Path/Terminal) مع hooks. | `ShareHandler`, `FloatHandler`, `BluetoothHandler`, `ChooseFolder` |
 | `Compression.cs` | إعدادات الضغط المشتركة وضغط الصور. | `CompressTarget`, `CompressSettings`, `Compression.Images` |
 | `ArchiveOps.cs` | إنشاء/تحويل/استخراج الأرشيفات. | `Pack`, `Extract`, `Convert`, `FormatOf` |
 | `Qr.cs` | توليد QR وتصميمه وتوليد نص Wi-Fi وQR من ملف. | `QrMatrix`, `QrDesign`, `QrContent` |
@@ -413,6 +417,7 @@ adawat/
 | `Clipboard.cs` | الوصول إلى الحافظة من أي خيط عبر STA، نص/ملفات/صورة. |
 | `FlowHtml.cs` | جسر بين WPF FlowDocument وHTML/`Doc`. |
 | `PdfPrinter.cs` | طباعة HTML إلى PDF عبر WebView2. |
+| `WebView2Runtime.cs` | كشف غياب WebView2 Runtime وتنزيل المثبّت الرسمي والتحقق من توقيعه وتثبيته عند الحاجة. |
 | `QrDrawing.cs` | رسم QR إلى صورة نقطية بـ WPF (جزء من `QrDesign`). |
 | `Recognition.cs` | OCR والوجوه باستخدام محركات Windows (WinRT). |
 | `Rtf.cs` | قراءة/كتابة RTF عبر WPF للحفاظ على العربية والجداول. |
@@ -427,13 +432,13 @@ adawat/
 |---|---|
 | `Program.cs` | `Main`، وضع Snapshots، قفل النسخة الواحدة، `AdawatApp` وربط كل المكونات. |
 | `DragMonitor.cs` | خطاف فأرة منخفض المستوى + استطلاع مفاتيح كل 16ms لاكتشاف السحب وضغط المفتاح. |
-| `Runner.cs` | تنفيذ عملية مع HUD وصوت وFloat، وتسجيل الأخطاء في `adawat.log`. |
+| `Runner.cs` | تنفيذ عملية مع HUD وصوت وFloat، وتسجيل الأخطاء في `adawat.log`؛ يتخطى HUD الافتراضي عند `AdawatOperation.OwnsFeedback`. |
 | `Native.cs` | استدعاءات Win32: Hooks، Hotkeys، Clipboard listener، أنماط النوافذ، موضع المؤشر، مساحة العمل، زوايا النوافذ. |
 | `Tray.cs` | أيقونة الصينية وقائمتها (Float جديد، إغلاق الكل، الترحيب، الإعدادات، خروج). |
 | `GlobalHotkeys.cs` | تسجيل اختصارات Float والعجلة السريعة، والاستماع لتغييرات الحافظة. |
 | `SettingsWindow.cs` | نافذة الإعدادات + إدارة التشغيل مع Windows عبر `HKCU\...\Run`. |
 | `ToolWindows.cs` | سجل نوافذ الخيارات بالاسم وفتحها. |
-| `Hud.cs` | إشعار علوي عائم يعرض «جارٍ العمل/نجاح/فشل» مع تقدم. |
+| `Hud.cs` | إشعار علوي عائم يعرض «جارٍ العمل/نجاح/فشل/ملغى» مع تقدم؛ يدعم زر Cancel اختيارياً (`ShowCancelable`/`ClearCancel`) دون تفعيل النافذة. |
 | `Theme.cs` | الألوان والخطوط واتجاه الواجهة الإنجليزية (LTR). |
 | `UI.cs` | بُناة عناصر التحكم (نص، زر، صف، مقطع، مفتاح تبديل…). |
 | `Sounds.cs` | توليد ثلاثة أصوات في الذاكرة (نقرة/نجاح/فشل). |
@@ -448,14 +453,17 @@ adawat/
 | `FloatDialogs.cs` | حوارات إعادة التسمية (فردي/دفعة) والخصائص. |
 | `ShareUI.cs` | ورقة المشاركة الأصلية في Windows عبر `IDataTransferManagerInterop`. |
 | `ShellThumbnail.cs` | صورة مصغّرة لأي ملف/مجلد من ذاكرة Explorer. |
-| `BluetoothSender.cs` | إرسال ملفات إلى جهاز بلوتوث عبر `IDropTarget` لاختصار «Send To → Bluetooth». |
+| `BluetoothSender.cs` | إرسال ملفات إلى جهاز بلوتوث مباشرة عبر OBEX Object Push فوق RFCOMM عبر WinRT (`BluetoothDevice` ← `GetRfcommServicesForIdAsync` غير مخزّن ← `StreamSocket` بمستوى حماية الخدمة، مهلة 30 ثانية وإعادة محاولة حتى 3 مرات قبل النقل)، مع كشف حالة الراديو والأجهزة المقترنة وخدمة OPP عبر WinRT و`bthprops.cpl`، وتقدّم/نتائج HUD وإلغاء عبر `CancellationTokenSource`، ويُستدعى من قائمة Float وإجراء `action.bluetooth` في عجلة Actions أثناء السحب؛ يختار مالكاً نشطاً إن وُجد ويتمركز دائماً على شاشة المؤشر (إحداثيات فيزيائية و`GetDpiForMonitor`) ويرفع المنتقي للمقدمة. |
+| `ObexClient.cs` | عميل OBEX Object Push مصغّر: CONNECT/PUT/DISCONNECT، ترويسات Name/Type/Length/ConnectionID، إرسال متدفق بقطع محدودة بحجم رزمة الجهاز، ودعم الملفات المتعددة والفارغة، وإلغاء عبر `CancellationToken` في CONNECT/PUT. |
+| `RfcommStream.cs` | غلاف `Stream` متزامن فوق WinRT `StreamSocket` (`DataReader`/`DataWriter` مع `InputStreamOptions.Partial`) بمهلات قراءة/كتابة 60 ثانية، وترجمة المهلة إلى رسالة ودّية، وإلغاء فوري للقراءة/الكتابة المعلّقة عبر `CancellationToken`. |
+| `BluetoothPickerWindow.cs` | منتقي أجهزة Bluetooth الداخلي بنافذة `ToolWindow`: حالة الراديو، قائمة الأجهزة المقترنة القابلة للتحديد، تحديث تلقائي، وأزرار Refresh/إعدادات/إلغاء/إرسال؛ يتمركز دائماً على شاشة المؤشر حتى مع وجود مالك (قبل أول رسم وعند `DpiChanged`) ويُرفع للمقدمة عند الظهور. |
 | `ClipboardWindow.cs` | سجل حافظة دائم للنصوص (غير محدود) وآخر 10 صور، مع بحث وتصنيف. |
 | `NotepadWindow.cs` | مفكرة بسيطة متعددة الملاحظات محفوظة في `notes.json`. |
 | `QuickLauncherWindow.cs` | مشغّل سريع للتطبيقات/المجلدات/الروابط من `shortcuts.json`. |
 | `MarkdownViewer.cs` | عارض Markdown أصلي وتصدير. |
 | `KeyboardTypoFixer.cs` | تحويل نص مكتوب بتخطيط لوحة مفاتيح خاطئ (عربي/إنجليزي). |
-| `ScreenCapture.cs` | التقاط الشاشة الكاملة/منطقة مخصّصة (Snipping) وحفظ/نسخ/فتح في المحرر. |
-| `ScreenshotPreviewWindow.cs` | معاينة اللقطة مع خيارات الحفظ/النسخ/التحرير. |
+| `ScreenCapture.cs` | التقاط الشاشة الكاملة/منطقة مخصّصة (Snipping) وحفظ/نسخ/فتح في المحرر، وحفظ نسخة PNG مؤقتة لفتح أدوات الصور الداخلية. |
+| `ScreenshotPreviewWindow.cs` | معاينة اللقطة مع خيارات الحفظ/النسخ/التحرير الخارجي، وأزرار أدوات الصور الداخلية (Edit Photo/Annotate/Crop/Add Background/Redact/Compress/Edit Metadata). |
 | `ScreenTextExtractor.cs` | OCR عبر WinRT مع تصحيح ترتيب الكلمات العربية واختيار لغة. |
 | `TextOverlayWindow.cs` | طبقة شفافة فوق الشاشة تعرض مناطق النص المكتشفة وتنسخ عند النقر. |
 | `QrScanner.cs` | قص منطقة من الشاشة وقراءة QR منها. |
@@ -934,7 +942,7 @@ Screenshot
   → ScreenCapture.StartSnipping()
   → SnippingOverlayWindow (تحديد منطقة)
   → ScreenshotPreviewWindow
-      → Save / Copy / Open in Editor / Cancel
+      → Save / Copy / Open in Editor / Edit with Adawat (7 tools) / Cancel
 
 Extract Text
   → ScreenCapture.CaptureVirtualScreen()
@@ -1005,7 +1013,7 @@ build-installer.ps1
 | `ffmpeg` غير مضمّن في المستودع | يجب تشغيل `fetch-ffmpeg.ps1` أو تثبيته على PATH، وإلا تفشل أدوات الوسائط. |
 | العروض التقديمية تحتاج Office أو LibreOffice | بدون أحدهما لا تظهر خيارات تحويل PPT/ODP. |
 | PDF إلى PowerPoint يعتمد على Open XML يدوي | قد لا يدعم التخطيطات أو النصوص القابلة للتحرير (كل شريحة صورة). |
-| WebView2 مطلوب لطباعة HTML→PDF | قد لا يكون موجودًا على إصدارات Windows القديمة. |
+| WebView2 مطلوب لطباعة HTML→PDF | يُنزَّل ويثبَّت تلقائياً عند غيابه إن توفر الإنترنت؛ وبدونه لا تعمل طباعة PDF. |
 | OCR يحتاج حزم لغة Windows | اللغة العربية تحتاج حزمة OCR مثبتة. |
 | حالة عامة ثابتة (Singletons) | صعوبة الاختبار والعزل، واحتمال تعارض بين نوافذ متعددة. |
 | لا اختبارات آلية | لا توجد مشاريع Unit/Integration Tests، والتحقق يدوي عبر Snapshots/CLI. |

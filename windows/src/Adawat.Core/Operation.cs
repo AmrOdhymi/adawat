@@ -14,6 +14,8 @@ public sealed record AdawatOperation(string Id, string Title, string Icon, Opera
     public string? Short { get; init; }
     /// <summary>Whether the result opens in a Float when that setting is on.</summary>
     public bool ProducesFiles { get; init; } = true;
+    /// <summary>True when Run shows its own HUD progress and result, so Runner skips its default toasts.</summary>
+    public bool OwnsFeedback { get; init; }
     /// <summary>The options window this choice opens first, by name; the app knows the windows. Run stays the
     /// one-step version with saved defaults, used from the command line.</summary>
     public string? Window { get; init; }

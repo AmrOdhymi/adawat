@@ -46,6 +46,19 @@ public static class UI
         return button;
     }
 
+    /// <summary>A compact button for tight surfaces such as the HUD toast.</summary>
+    public static Button SmallButton(string title, Action click)
+    {
+        var button = new Button
+        {
+            Content = Text(title, 11.5, FontWeights.Medium, Theme.Ink),
+            Style = SmallButtonStyle(),
+            Cursor = Cursors.Hand,
+        };
+        button.Click += (_, _) => click();
+        return button;
+    }
+
     /// <summary>A filled red button for destructive actions such as blocking all connections.</summary>
     public static Button DangerButton(string title, Action click, string? icon = null, bool compact = false)
     {
@@ -68,6 +81,38 @@ public static class UI
     }
 
     private static readonly Dictionary<(bool, bool), Style> Styles = new();
+    private static Style? _smallButtonStyle;
+
+    private static Style SmallButtonStyle()
+    {
+        if (_smallButtonStyle is not null) return _smallButtonStyle;
+        var template = new ControlTemplate(typeof(Button));
+        var border = new FrameworkElementFactory(typeof(Border), "Back");
+        border.Radius("Theme.RadiusSmall");
+        border.SetResourceReference(Border.BackgroundProperty, "Theme.ButtonFill");
+        border.SetValue(Border.PaddingProperty, new Thickness(9, 3, 9, 3));
+        border.SetValue(FrameworkElement.MinHeightProperty, 22.0);
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        border.AppendChild(presenter);
+        template.VisualTree = border;
+        var pressed = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
+        pressed.Setters.Add(new Setter(Border.BackgroundProperty, Res("Theme.ButtonPressed"), "Back"));
+        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(Border.BackgroundProperty, Res("Theme.ButtonHover"), "Back"));
+        var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+        disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.4));
+        template.Triggers.Add(hover);
+        template.Triggers.Add(pressed);
+        template.Triggers.Add(disabled);
+        var style = new Style(typeof(Button));
+        style.Setters.Add(new Setter(Control.TemplateProperty, template));
+        style.Setters.Add(new Setter(Control.FocusVisualStyleProperty, null));
+        _smallButtonStyle = style;
+        return style;
+    }
+
     private static Style? _dangerButtonStyle;
     private static Style? _dangerCompactStyle;
 

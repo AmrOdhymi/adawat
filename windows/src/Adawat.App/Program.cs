@@ -256,6 +256,8 @@ public sealed class AdawatApp : Application
         Log.Write($"started {typeof(AdawatApp).Assembly.GetName().Version} on {Environment.OSVersion}");
         Theme.ApplyFromSettings();
         UI.InstallThemeResources();
+        Adawat.Core.Documents.WebView2Runtime.Progress = text =>
+            Dispatcher.BeginInvoke(() => Hud.Shared.ShowMessage(text, Hud.Style.Working));
         // Adawat itself stays unelevated so drag and drop keeps working. Firewall changes run in
         // the separate elevated helper, started only when the user presses Grant access in
         // Network Programs; it then stays alive for the session so blocking asks for UAC once.
@@ -294,6 +296,7 @@ public sealed class AdawatApp : Application
         _drags.Start();
         FileActions.FloatHandler = files => { Floats.Create(files); return Task.CompletedTask; };
         FileActions.ShareHandler = files => { Dispatcher.Invoke(() => ShareUI.Share(files)); return Task.CompletedTask; };
+        FileActions.BluetoothHandler = files => Dispatcher.Invoke<Task>(() => BluetoothSender.SendFilesAsync(files));
         FileActions.ChooseFolder = files => Task.FromResult(Dispatcher.Invoke(() =>
         {
             var dialog = new Microsoft.Win32.OpenFolderDialog { Title = L10n.T($"Choose where to move {(files.Count == 1 ? Path.GetFileName(files[0]) : L10n.T($"{files.Count} items"))}") };
@@ -316,6 +319,7 @@ public sealed class AdawatApp : Application
         Step("taskbar strip", TaskbarMonitor.Stop);
         Step("alert monitor", AlertMonitor.Stop);
         Step("auto backup", AutoBackup.Stop);
+        Step("webview2", () => Adawat.Core.Documents.WebView2Runtime.Progress = null);
         Step("alert notifier", AlertNotifier.Shutdown);
         Step("sensor overlay", SensorOverlay.Stop);
         Step("music", MusicPlayer.Shutdown);

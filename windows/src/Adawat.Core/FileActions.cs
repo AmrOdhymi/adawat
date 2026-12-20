@@ -2,12 +2,13 @@ using System.Diagnostics;
 
 namespace Adawat.Core;
 
-/// <summary>The six actions. Copy and Copy Path work anywhere; Share, Float and Move need the app's windows, which the app
-/// provides through the hooks below.</summary>
+/// <summary>The actions. Copy and Copy Path work anywhere; Share, Float, Move and Bluetooth need the app's windows, which
+/// the app provides through the hooks below.</summary>
 public static class FileActions
 {
     public static Func<IReadOnlyList<string>, Task>? ShareHandler { get; set; }
     public static Func<IReadOnlyList<string>, Task>? FloatHandler { get; set; }
+    public static Func<IReadOnlyList<string>, Task>? BluetoothHandler { get; set; }
     /// <summary>Asks for a destination folder; null when the user cancels.</summary>
     public static Func<IReadOnlyList<string>, Task<string?>>? ChooseFolder { get; set; }
 
@@ -16,6 +17,13 @@ public static class FileActions
         if (ShareHandler == null) throw new AdawatException("This tool needs its window.");
         await ShareHandler(files);
         context.Finish("Sharing");
+        return [];
+    }
+
+    public static async Task<IReadOnlyList<string>> SendBluetooth(IReadOnlyList<string> files, OperationContext context)
+    {
+        if (BluetoothHandler == null) throw new AdawatException("This tool needs its window.");
+        await BluetoothHandler(files);
         return [];
     }
 

@@ -270,6 +270,20 @@ internal static partial class Native
         return info.Work;
     }
 
+    public const int MDT_EFFECTIVE_DPI = 0;
+
+    [LibraryImport("shcore.dll")]
+    public static partial int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    /// <summary>The effective DPI scale (1.0 = 96 DPI) of the monitor that contains <paramref name="x"/>, <paramref name="y"/>.</summary>
+    public static double ScaleForPoint(int x, int y)
+    {
+        var monitor = MonitorFromPoint(new POINT { X = x, Y = y }, 2);
+        if (monitor != IntPtr.Zero && GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, out var dpiX, out _) == 0 && dpiX > 0)
+            return dpiX / 96.0;
+        return 1.0;
+    }
+
     /// <summary>Explorer shows the picture of what is being dragged in a window of this class, so its presence means
     /// files (or other shell items) are on the move.</summary>
     public static bool ShellDragInProgress()

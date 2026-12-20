@@ -194,17 +194,7 @@ public static class ScreenCapture
     {
         try
         {
-            var tempFolder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Adawat");
-            Directory.CreateDirectory(tempFolder);
-            Output.MaybeCleanStaleTemp();
-            var tempFile = System.IO.Path.Combine(tempFolder, $"Screenshot_{DateTime.Now:yyyyMMdd_HHmmss}.png");
-
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            using (var stream = File.Create(tempFile))
-            {
-                encoder.Save(stream);
-            }
+            var tempFile = SaveTempScreenshot(bitmap);
 
             try
             {
@@ -222,6 +212,35 @@ public static class ScreenCapture
             Log.Write($"Open editor error: {ex}");
             Hud.Shared.ShowMessage(L10n.T("Could not open editor"), Hud.Style.Failure);
         }
+    }
+
+    /// <summary>Saves the screenshot to a temp PNG and opens the named in-app image tool on it.</summary>
+    public static void OpenWithTool(BitmapSource bitmap, string toolName)
+    {
+        try
+        {
+            var tempFile = SaveTempScreenshot(bitmap);
+            if (!ToolWindows.Open(toolName, [tempFile]))
+                Hud.Shared.ShowMessage(L10n.T("This image tool isn't available."), Hud.Style.Failure);
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Open image tool '{toolName}' error: {ex}");
+            Hud.Shared.ShowMessage(L10n.T("Could not open the image tool"), Hud.Style.Failure);
+        }
+    }
+
+    private static string SaveTempScreenshot(BitmapSource bitmap)
+    {
+        var tempFolder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Adawat");
+        Directory.CreateDirectory(tempFolder);
+        Output.MaybeCleanStaleTemp();
+        var tempFile = Output.Unique(System.IO.Path.Combine(tempFolder, $"Screenshot_{DateTime.Now:yyyyMMdd_HHmmss_fff}.png"));
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = File.Create(tempFile);
+        encoder.Save(stream);
+        return tempFile;
     }
 
     /// <summary>
