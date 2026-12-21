@@ -483,6 +483,9 @@ internal sealed class TaskbarMonitorView : Grid
             Cursor = Cursors.Hand, ToolTip = "Checking program blocker status...",
         };
         var blockerGlyph = UI.Icon("\uE72E", 14, Theme.Muted);
+        blockerGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+        blockerGlyph.VerticalAlignment = VerticalAlignment.Center;
+        blockerGlyph.TextAlignment = TextAlignment.Center;
         blocker.Child = blockerGlyph;
         blocker.MouseEnter += (_, _) =>
         {
