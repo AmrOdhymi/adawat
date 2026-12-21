@@ -94,7 +94,6 @@ internal sealed class TaskbarMonitorView : Grid
     private TextBlock? _networkUp;
     private TextBlock? _networkTodayDown;
     private TextBlock? _networkTodayUp;
-    private TextBlock? _networkEmpty;
     private TextBlock? _networkMode;
     private readonly Border?[] _networkProgramRows = new Border?[NetworkTopCount];
     private readonly Image?[] _networkProgramIcons = new Image?[NetworkTopCount];
@@ -103,6 +102,7 @@ internal sealed class TaskbarMonitorView : Grid
     private readonly TextBlock?[] _networkProgramDown = new TextBlock?[NetworkTopCount];
     private readonly TextBlock?[] _networkProgramUp = new TextBlock?[NetworkTopCount];
     private readonly string?[] _networkProgramPaths = new string?[NetworkTopCount];
+    private readonly bool[] _networkProgramFilled = new bool[NetworkTopCount];
     private readonly DispatcherTimer _networkOpenTimer;
     private readonly DispatcherTimer _networkCloseTimer;
 
@@ -307,7 +307,6 @@ internal sealed class TaskbarMonitorView : Grid
         _networkUp = null;
         _networkTodayDown = null;
         _networkTodayUp = null;
-        _networkEmpty = null;
         _networkMode = null;
         _blockerButton = null;
         _blockerIcon = null;
@@ -321,6 +320,7 @@ internal sealed class TaskbarMonitorView : Grid
             _networkProgramDown[i] = null;
             _networkProgramUp[i] = null;
             _networkProgramPaths[i] = null;
+            _networkProgramFilled[i] = false;
         }
         if (_focusPopup is not null)
         {
@@ -624,13 +624,16 @@ internal sealed class TaskbarMonitorView : Grid
             tile.SetResourceReference(Border.CornerRadiusProperty, "Theme.RadiusSmall");
 
             var name = ValueText(12);
+            name.Text = "";
             name.TextTrimming = TextTrimming.CharacterEllipsis;
             name.VerticalAlignment = VerticalAlignment.Center;
             name.Margin = new Thickness(0, 0, 8, 0);
 
             var downText = ValueText(9.5);
+            downText.Text = "";
             downText.HorizontalAlignment = HorizontalAlignment.Right;
             var upText = ValueText(9.5);
+            upText.Text = "";
             upText.HorizontalAlignment = HorizontalAlignment.Right;
             var downRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             downRow.Children.Add(Arrow(false));
@@ -654,10 +657,12 @@ internal sealed class TaskbarMonitorView : Grid
 
             var row = new Border
             {
+                Height = 42,
                 Padding = new Thickness(8, 6, 9, 6),
                 Margin = new Thickness(0, 0, 0, 4),
                 BorderThickness = new Thickness(1),
-                Visibility = Visibility.Collapsed,
+                Visibility = Visibility.Visible,
+                Opacity = 0.28,
                 Child = rowGrid,
             };
             row.SetResourceReference(Border.BackgroundProperty, "Theme.Surface2");
@@ -671,34 +676,7 @@ internal sealed class TaskbarMonitorView : Grid
             _networkProgramUp[i] = upText;
             programs.Children.Add(row);
         }
-        _networkEmpty = MutedText(11.5);
-        _networkEmpty.Text = "Measuring live traffic...";
-        _networkEmpty.HorizontalAlignment = HorizontalAlignment.Center;
-        _networkEmpty.Margin = new Thickness(0, 16, 0, 16);
-        programs.Children.Add(_networkEmpty);
         stack.Children.Add(programs);
-
-        var footerText = MutedText(10);
-        footerText.Text = "Open Network details";
-        var footer = new Border
-        {
-            Padding = new Thickness(4, 6, 4, 5),
-            Margin = new Thickness(0, 4, 0, 0),
-            Background = Brushes.Transparent,
-            Cursor = Cursors.Hand,
-            Child = footerText,
-            ToolTip = "Open the full Network window",
-        };
-        footer.SetResourceReference(Border.CornerRadiusProperty, "Theme.RadiusSmall");
-        footer.MouseEnter += (_, _) => footer.SetResourceReference(Border.BackgroundProperty, "Theme.AccentSoft");
-        footer.MouseLeave += (_, _) => footer.Background = Brushes.Transparent;
-        footer.MouseLeftButtonUp += (_, e) =>
-        {
-            CloseNetworkPopup();
-            NetworkWindow.Present();
-            e.Handled = true;
-        };
-        stack.Children.Add(footer);
 
         panel.Child = stack;
         _networkPanel = panel;
@@ -1758,14 +1736,29 @@ internal sealed class TaskbarMonitorView : Grid
         {
             var row = _networkProgramRows[i];
             if (row is null) continue;
+            row.Visibility = Visibility.Visible;
             if (i >= snapshot.Top.Count)
             {
-                row.Visibility = Visibility.Collapsed;
+                if (!_networkProgramFilled[i]) continue;
+                _networkProgramFilled[i] = false;
+                _networkProgramPaths[i] = null;
+                row.Opacity = 0.28;
+                row.ToolTip = null;
+                if (_networkProgramNames[i] is { } emptyName) emptyName.Text = "";
+                if (_networkProgramDown[i] is { } emptyDown) emptyDown.Text = "";
+                if (_networkProgramUp[i] is { } emptyUp) emptyUp.Text = "";
+                if (_networkProgramIcons[i] is { } emptyImage)
+                {
+                    emptyImage.Source = null;
+                    emptyImage.Visibility = Visibility.Collapsed;
+                }
+                if (_networkProgramFallbacks[i] is { } emptyFallback) emptyFallback.Visibility = Visibility.Visible;
                 continue;
             }
 
             var program = snapshot.Top[i];
-            row.Visibility = Visibility.Visible;
+            _networkProgramFilled[i] = true;
+            row.Opacity = 1;
             row.ToolTip = (string.IsNullOrWhiteSpace(program.Path) ? program.Name : program.Path) + "\n" + rateSource;
             if (_networkProgramNames[i] is { } name) name.Text = program.Name;
             if (_networkProgramDown[i] is { } programDown)
@@ -1783,12 +1776,6 @@ internal sealed class TaskbarMonitorView : Grid
             }
             if (_networkProgramFallbacks[i] is { } fallback)
                 fallback.Visibility = icon is null ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        if (_networkEmpty is not null)
-        {
-            _networkEmpty.Visibility = snapshot.Top.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            _networkEmpty.Text = snapshot.Ready ? "No active internet traffic right now" : "Measuring live traffic...";
         }
     }
 

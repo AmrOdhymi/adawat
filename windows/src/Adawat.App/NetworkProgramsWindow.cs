@@ -433,19 +433,6 @@ public static class NetworkProgramsWindow
             }
         }
 
-        void OpenProperties(NetworkProgramInfo program)
-        {
-            if (closed || string.IsNullOrWhiteSpace(program.Path)) return;
-            try
-            {
-                Process.Start(new ProcessStartInfo(program.Path) { UseShellExecute = true, Verb = "properties" });
-            }
-            catch (Exception e)
-            {
-                if (!closed) SetStatus($"Could not open the program properties: {e.Message}", Theme.Danger);
-            }
-        }
-
         ContextMenu BuildRowMenu(NetworkProgramInfo program)
         {
             var menu = UI.Menu();
@@ -491,10 +478,6 @@ public static class NetworkProgramsWindow
             location.ToolTip = missingTip;
             ToolTipService.SetShowOnDisabled(location, true);
             menu.Items.Add(location);
-            var properties = UI.MenuEntry("Properties", () => OpenProperties(program), "\uE713", enabled: exists);
-            properties.ToolTip = missingTip;
-            ToolTipService.SetShowOnDisabled(properties, true);
-            menu.Items.Add(properties);
             return menu;
         }
 
@@ -564,10 +547,16 @@ public static class NetworkProgramsWindow
                 nameRow.Children.Add(badge);
             }
 
-            // Live per-program rates; connection details and executable path live in the row menu.
+            // Live per-program rates in their own centered column after the name; connection
+            // details, executable path and file location live in the row menu.
             var downText = UI.Text("—", 11.5, FontWeights.SemiBold, Theme.Muted);
             var upText = UI.Text("—", 11.5, FontWeights.SemiBold, Theme.Muted);
-            var rateRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 0) };
+            var rateRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
             rateRow.Children.Add(UI.Icon("\uE896", 10.5, Theme.Muted));
             downText.Margin = new Thickness(4, 0, 12, 0);
             rateRow.Children.Add(downText);
@@ -580,7 +569,6 @@ public static class NetworkProgramsWindow
 
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 10, 0) };
             info.Children.Add(nameRow);
-            info.Children.Add(rateRow);
 
             ProgramRow? entry = null;
             ComboBox? picker = null;
@@ -621,22 +609,25 @@ public static class NetworkProgramsWindow
             menuButton = UI.IconButton("\uE712", () =>
             {
                 if (entry is not null && menuButton is not null) OpenRowMenu(entry, menuButton, fromMouse: false);
-            }, "Program details, file location and properties", 26);
+            }, "Program details and file location", 26);
             menuButton.HorizontalAlignment = HorizontalAlignment.Center;
             menuButton.VerticalAlignment = VerticalAlignment.Center;
             menuButton.Margin = new Thickness(0);
 
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(FirewallColumnWidth) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(MenuColumnWidth) });
             grid.Children.Add(tile);
             Grid.SetColumn(info, 1);
             grid.Children.Add(info);
-            Grid.SetColumn(action, 2);
+            Grid.SetColumn(rateRow, 2);
+            grid.Children.Add(rateRow);
+            Grid.SetColumn(action, 3);
             grid.Children.Add(action);
-            Grid.SetColumn(menuButton, 3);
+            Grid.SetColumn(menuButton, 4);
             grid.Children.Add(menuButton);
 
             var root = new Border
