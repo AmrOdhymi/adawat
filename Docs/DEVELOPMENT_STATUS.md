@@ -1,6 +1,6 @@
 # حالة التطوير
 
-> آخر تحديث: 2026-12-21 — **حاجب البرامج (المرحلة 2)**: أوضاع حجب اتجاهية لكل برنامج (Allowed / Block outbound / Block inbound / Block both) عبر `BlockMode` وأفعال `block-out`/`block-in` وقواعد FirewallManager المشتقة `BlockModes`، ومنتقي ComboBox وشارات اتجاهية في النافذة؛ التحقق: بناء Release 0 أخطاء + لقطة `network-programs` + 15 فحص نواة مؤقت (اشتقاق الأوضاع، JSON، طلب الرفع دون تعديل القواعد)؛ إنشاء القواعد عبر UAC والنقر اليدوي لم يُختبرا آلياً (S-199)؛ وسابقاً — عرض ↓/↑ والترتيب بالاستهلاك (S-198) ثم إصلاحا محرر الصور (S-197/S-196).
+> آخر تحديث: 2026-12-21 — **حاجب البرامج (المرحلة 3)**: وضع متقدم اختياري لقياس TCP + UDP لكل برنامج عبر جلسة ETW مرتفعة (`NetworkEtw.cs`: `NetworkEtwSession`/`NetworkEtwRollingWindow`/`NetworkTrafficMode`، و`NetworkEtwClient` لدورة حياته محلياً أو عبر أنبوب المساعد المرتفع، وأفعال `network-advanced-start`/`network-advanced-stop`/`network-rates`، ومفتاح Advanced mode وشريحة TCP only/All traffic، ووسم الوضع وتلميحات المصدر في لوحة الشريط) مع رجوع تلقائي إلى TCP ESTATS؛ التحقق: بناء Release 0 أخطاء + 34 فحص نواة ETW + 7 فحوص تكامل أنبوب المساعد + لقطتا `network-programs`/`taskbar-network-panel`؛ بدء ETW المرتفع وUAC والقياس الحي لـUDP والنقر التفاعلي لم تُختبر آلياً (S-200)؛ وسابقاً — الأوضاع الاتجاهية (S-199) والعرض/الترتيب (S-198).
 > المرجع: `Docs/PROJECT_AUDIT.md` للتفاصيل، و`Docs/DEVELOPMENT_ROADMAP.md` لترتيب المراحل.
 
 ---

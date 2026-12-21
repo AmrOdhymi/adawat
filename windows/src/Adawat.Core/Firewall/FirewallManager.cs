@@ -49,6 +49,8 @@ public sealed class FirewallResponse
     public bool BlockingEnabled { get; set; }
     public bool Elevated { get; set; }
     public bool NeedsElevation { get; set; }
+    public bool NetworkAdvanced { get; set; }
+    public List<NetworkEtwCounter> NetworkCounters { get; set; } = [];
 }
 
 /// <summary>A read-only view of Adawat's firewall rules; readable without elevation.</summary>

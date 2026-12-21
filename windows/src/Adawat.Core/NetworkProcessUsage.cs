@@ -11,7 +11,7 @@ public sealed record NetworkProcessRate(string Name, string Path, double Down, d
 }
 
 /// <summary>Live rates and readiness captured together, so the popup shows one consistent moment.</summary>
-public readonly record struct NetworkProcessSnapshot(bool Ready, IReadOnlyList<NetworkProcessRate> Top);
+public readonly record struct NetworkProcessSnapshot(bool Ready, IReadOnlyList<NetworkProcessRate> Top, NetworkTrafficMode Mode = NetworkTrafficMode.TcpOnly);
 
 /// <summary>
 /// Polls the TCP extended statistics (ESTATS) MIB for every active connection and groups the
@@ -43,6 +43,7 @@ public static class NetworkProcessMonitor
     private static readonly Dictionary<ConnectionKey, ConnectionCounter> Connections = new();
     private static readonly Dictionary<string, ProgramHistory> Histories = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<int, (string Name, string Path)> ProcessCache = new();
+    private static readonly NetworkEtwRollingWindow AdvancedWindow = new();
     private static IReadOnlyList<NetworkProcessRate> _ranked = [];
     private static bool _ready;
     private static bool _v4Established;
@@ -53,7 +54,50 @@ public static class NetworkProcessMonitor
     /// <summary>True once two consecutive samples produced live rates (or confirmed idle).</summary>
     public static bool IsReady
     {
-        get { lock (Gate) return _ready; }
+        get
+        {
+            lock (Gate)
+            {
+                var now = Clock.Elapsed.TotalSeconds;
+                return AdvancedActiveLocked(now) ? AdvancedWindow.Ready : _ready;
+            }
+        }
+    }
+
+    /// <summary>Which sampler currently supplies the published rates; ETW wins while its samples stay fresh.</summary>
+    public static NetworkTrafficMode Mode
+    {
+        get
+        {
+            lock (Gate)
+                return AdvancedActiveLocked(Clock.Elapsed.TotalSeconds) ? NetworkTrafficMode.AllTraffic : NetworkTrafficMode.TcpOnly;
+        }
+    }
+
+    private static bool AdvancedActiveLocked(double now) => AdvancedWindow.Ready && AdvancedWindow.IsFresh(now);
+
+    /// <summary>Feeds one cumulative per-program snapshot from the elevated ETW helper.</summary>
+    public static void IngestAdvanced(IReadOnlyList<NetworkEtwCounter> counters)
+    {
+        if (counters is null) return;
+        try
+        {
+            lock (Gate)
+            {
+                var now = Clock.Elapsed.TotalSeconds;
+                AdvancedWindow.Ingest(counters, now);
+            }
+        }
+        catch (Exception e)
+        {
+            Trace.WriteLine($"Advanced traffic ingest failed: {e.Message}");
+        }
+    }
+
+    /// <summary>Drops ETW rates so the unelevated TCP measurement takes over again immediately.</summary>
+    public static void ResetAdvanced()
+    {
+        lock (Gate) AdvancedWindow.Reset();
     }
 
     /// <summary>The busiest programs by combined download and upload.</summary>
@@ -62,17 +106,27 @@ public static class NetworkProcessMonitor
     /// <summary>Every program with live traffic, busiest first; empty until two samples exist.</summary>
     public static IReadOnlyList<NetworkProcessRate> AllPrograms()
     {
-        lock (Gate) return _ranked.Count == 0 ? [] : _ranked.ToArray();
-    }
-
-    /// <summary>Readiness and top programs from one locked read.</summary>
-    public static NetworkProcessSnapshot Snapshot(int count = 3)
-    {
-        if (count <= 0) return new(false, []);
         lock (Gate)
         {
-            var top = _ranked.Count <= count ? _ranked : _ranked.Take(count).ToArray();
-            return new NetworkProcessSnapshot(_ready, top);
+            if (AdvancedActiveLocked(Clock.Elapsed.TotalSeconds))
+            {
+                var advanced = AdvancedWindow.Rates;
+                return advanced.Count == 0 ? [] : advanced.ToArray();
+            }
+            return _ranked.Count == 0 ? [] : _ranked.ToArray();
+        }
+    }
+
+    /// <summary>Readiness, top programs and active measurement mode from one locked read.</summary>
+    public static NetworkProcessSnapshot Snapshot(int count = 3)
+    {
+        if (count <= 0) return new(false, [], NetworkTrafficMode.TcpOnly);
+        lock (Gate)
+        {
+            var advanced = AdvancedActiveLocked(Clock.Elapsed.TotalSeconds);
+            IReadOnlyList<NetworkProcessRate> source = advanced ? AdvancedWindow.Rates : _ranked;
+            var top = source.Count <= count ? source : source.Take(count).ToArray();
+            return new NetworkProcessSnapshot(advanced ? AdvancedWindow.Ready : _ready, top, advanced ? NetworkTrafficMode.AllTraffic : NetworkTrafficMode.TcpOnly);
         }
     }
 
@@ -84,6 +138,7 @@ public static class NetworkProcessMonitor
             Connections.Clear();
             Histories.Clear();
             ProcessCache.Clear();
+            AdvancedWindow.Reset();
             _ranked = [];
             _ready = false;
             _v4Established = false;

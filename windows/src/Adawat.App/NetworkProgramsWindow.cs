@@ -43,6 +43,9 @@ public static class NetworkProgramsWindow
         var busy = false;
         var scanning = false;
         var granting = false;
+        var advancedBusy = false;
+        var advancedWanted = false;
+        var lastAdvancedOn = false;
         var closed = false;
         var readable = true;
         var blockingEnabled = false;
@@ -77,22 +80,49 @@ public static class NetworkProgramsWindow
         };
         var adminText = UI.Text("Administrator access is needed to change firewall rules.", 12, FontWeights.Medium, Theme.Ink);
         adminText.TextTrimming = TextTrimming.CharacterEllipsis;
-        adminText.ToolTip = "Press Grant access to approve administrator rights once for this session and keep a helper ready for firewall changes.";
+        adminText.ToolTip = "Press Grant access to approve administrator rights once for this session and keep a helper ready for firewall changes and optional Advanced traffic mode.";
+        Action<bool>? onAdvancedToggle = null;
+        var advancedToggle = UI.Switch("Advanced mode", false, active => onAdvancedToggle?.Invoke(active));
+        advancedToggle.Margin = new Thickness(10, 0, 0, 0);
+        advancedToggle.VerticalAlignment = VerticalAlignment.Center;
         var grantButton = UI.Button("Grant access", () => { }, icon: "\uE72E");
-        grantButton.ToolTip = "Approve administrator rights once for this session so blocking controls apply without more prompts";
+        grantButton.ToolTip = "Approve administrator rights once for this session so firewall blocking and Advanced mode (TCP + UDP measurement) work without more prompts";
+        grantButton.Margin = new Thickness(8, 0, 0, 0);
         var adminGrid = new Grid();
         adminGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         adminGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         adminGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        adminGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         adminGrid.Children.Add(adminDot);
         adminGrid.Children.Add(adminText);
         Grid.SetColumn(adminText, 1);
-        Grid.SetColumn(grantButton, 2);
+        Grid.SetColumn(advancedToggle, 2);
+        adminGrid.Children.Add(advancedToggle);
+        Grid.SetColumn(grantButton, 3);
         adminGrid.Children.Add(grantButton);
+
+        var modeChipText = UI.Text("TCP only", 10.5, FontWeights.SemiBold, Theme.Muted);
+        var modeChip = new Border
+        {
+            Background = Theme.ButtonFill, Padding = new Thickness(8, 2, 8, 2),
+            VerticalAlignment = VerticalAlignment.Center, Child = modeChipText,
+        }.Radius("Theme.RadiusSmall");
+        var modeDetail = UI.Caption("Traffic measurement: TCP connections only.");
+        modeDetail.TextTrimming = TextTrimming.CharacterEllipsis;
+        modeDetail.Margin = new Thickness(8, 0, 0, 0);
+        var modeRow = new Grid { Margin = new Thickness(16, 7, 0, 0) };
+        modeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        modeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        modeRow.Children.Add(modeChip);
+        Grid.SetColumn(modeDetail, 1);
+        modeRow.Children.Add(modeDetail);
+        var adminStack = new StackPanel();
+        adminStack.Children.Add(adminGrid);
+        adminStack.Children.Add(modeRow);
         var adminPanel = new Border
         {
             Background = Theme.Surface2, Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 8, 0, 0),
-            Child = adminGrid,
+            Child = adminStack,
         }.Radius("Theme.RadiusCard");
 
         // ---- Global blocking toolbar ---------------------------------------
@@ -229,7 +259,7 @@ public static class NetworkProgramsWindow
                         : FirewallClient.LastError;
             adminText.Foreground = ready ? Theme.Ink : Theme.Muted;
             grantButton.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
-            grantButton.IsEnabled = !waiting && !busy;
+            grantButton.IsEnabled = !waiting && !busy && !advancedBusy;
 
             blockingChipText.Text = blockedCount == 0
                 ? "No blocked apps"
@@ -254,6 +284,58 @@ public static class NetworkProgramsWindow
             blockAllButton.IsEnabled = !busy && !waiting;
             blockAllBanner.Visibility = allBlocked ? Visibility.Visible : Visibility.Collapsed;
             allowAllButton.IsEnabled = !busy;
+
+            var advancedOn = NetworkEtwClient.Enabled;
+            var allTraffic = NetworkProcessMonitor.Mode == NetworkTrafficMode.AllTraffic;
+            if (!advancedBusy && !waiting)
+            {
+                if (lastAdvancedOn && !advancedOn && !string.IsNullOrWhiteSpace(NetworkEtwClient.LastError))
+                    SetStatus(NetworkEtwClient.LastError, Theme.Danger);
+                lastAdvancedOn = advancedOn;
+                advancedWanted = advancedOn;
+            }
+            var switchOn = advancedBusy || granting ? advancedWanted : advancedOn;
+            var stopping = advancedBusy && !advancedWanted;
+            var pendingStart = !allTraffic && !stopping &&
+                (advancedOn || ((advancedBusy || granting) && advancedWanted));
+            var waitingForApproval = granting && advancedWanted;
+            advancedToggle.IsChecked = switchOn;
+            advancedToggle.IsEnabled = !waiting && !busy && !advancedBusy;
+            advancedToggle.ToolTip = advancedBusy
+                ? switchOn ? "Turning off advanced traffic measurement..." : "Starting advanced traffic measurement..."
+                : advancedOn
+                    ? "Turn off to return to TCP-only measurement. Advanced mode uses an elevated ETW session to measure TCP and UDP for every program."
+                    : ready
+                        ? "Turn on to measure TCP and UDP traffic for every program using an elevated ETW session."
+                        : "Turn on to approve administrator access once and measure TCP and UDP traffic for every program.";
+
+            var modeText = stopping
+                ? "Stopping..."
+                : pendingStart
+                    ? "Starting..."
+                    : allTraffic
+                        ? "All traffic (TCP + UDP)"
+                        : "TCP only";
+            modeChipText.Text = modeText;
+            modeChipText.Foreground = allTraffic ? Theme.Accent : Theme.Muted;
+            modeChip.Background = allTraffic ? Theme.AccentSoft : Theme.ButtonFill;
+            modeChip.ToolTip = allTraffic
+                ? "Advanced mode is active: live per-program rates include TCP and UDP traffic measured by an elevated ETW session."
+                : pendingStart && waitingForApproval
+                    ? "Waiting for administrator approval to start advanced TCP + UDP traffic measurement."
+                    : pendingStart
+                        ? "Starting advanced TCP + UDP traffic measurement..."
+                        : "Live per-program rates come from TCP connections only. Turn on Advanced mode to include UDP traffic.";
+            modeDetail.Text = allTraffic
+                ? "Advanced mode: live rates include TCP and UDP traffic for every program (elevated ETW)."
+                : pendingStart && waitingForApproval
+                    ? "Waiting for administrator approval to start advanced TCP + UDP traffic measurement..."
+                    : pendingStart
+                        ? "Starting advanced TCP + UDP traffic measurement..."
+                        : "Traffic measurement: TCP connections only. Turn on Advanced mode to include UDP.";
+            intro.Text = allTraffic
+                ? "Live view of programs using TCP/UDP endpoints outside loopback, ordered by live traffic. Choose Allowed, Block outbound, Block inbound or Block both per program. Blocking creates Windows Firewall block rules for the executable in the chosen direction(s), applies to every running instance, and outbound modes reset existing IPv4 TCP connections so the block takes effect immediately. Live download and upload rates include both TCP and UDP traffic (Advanced mode, elevated ETW)."
+                : "Live view of programs using TCP/UDP endpoints outside loopback, ordered by live traffic. Choose Allowed, Block outbound, Block inbound or Block both per program. Blocking creates Windows Firewall block rules for the executable in the chosen direction(s), applies to every running instance, and outbound modes reset existing IPv4 TCP connections so the block takes effect immediately. Live download and upload rates come from TCP connections; UDP traffic is not attributed per program. Turn on Advanced mode (administrator approval needed) to measure TCP + UDP for every program.";
         }
 
         string DescribeCounts(NetworkProgramInfo program)
@@ -427,7 +509,9 @@ public static class NetworkProgramsWindow
             rateRow.Children.Add(UI.Icon("\uE898", 10.5, Theme.Muted));
             upText.Margin = new Thickness(4, 0, 0, 0);
             rateRow.Children.Add(upText);
-            rateRow.ToolTip = "Live download and upload for this program (measured from TCP connections).";
+            rateRow.ToolTip = NetworkProcessMonitor.Mode == NetworkTrafficMode.AllTraffic
+                ? "Live download and upload for this program (TCP + UDP, advanced mode)."
+                : "Live download and upload for this program (TCP connections only; turn on Advanced mode for UDP).";
             activity.Children.Add(rateRow);
 
             var action = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -501,7 +585,7 @@ public static class NetworkProgramsWindow
         }
 
         string Signature() =>
-            $"{busy}\n{granting}\n{blockingEnabled}\n{allBlocked}\n{readable}\n" +
+            $"{busy}\n{granting}\n{blockingEnabled}\n{allBlocked}\n{readable}\n{NetworkProcessMonitor.Mode}\n{NetworkEtwClient.Enabled}\n" +
             string.Join("\n", all.Select(p => $"{p.Path}|{p.Name}|{string.Join(",", p.ProcessIds)}|" +
                 string.Join(";", p.Connections.Select(c => $"{c.Protocol},{c.LocalAddress},{c.LocalPort},{c.RemoteAddress},{c.RemotePort},{c.State},{c.ProcessId}")))) +
             "\n" + string.Join("\n", modes.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => $"{p.Key}={p.Value}")) +
@@ -666,16 +750,19 @@ public static class NetworkProgramsWindow
             finally { scanning = false; }
         }
 
-        async Task GrantAsync()
+        async Task<bool> GrantAsync(bool advanced = false)
         {
-            if (granting || closed) return;
+            if (closed) return false;
             if (FirewallClient.Connected)
             {
                 UpdateChrome();
-                return;
+                return true;
             }
+            if (granting) return false;
             granting = true;
-            SetStatus("Waiting for administrator approval...", null);
+            SetStatus(advanced
+                ? "Waiting for administrator approval to start Advanced mode..."
+                : "Waiting for administrator approval...", null);
             UpdateChrome();
             var ok = false;
             var failure = "";
@@ -687,11 +774,19 @@ public static class NetworkProgramsWindow
             {
                 failure = e.Message;
             }
-            if (closed) return;
+            if (closed)
+            {
+                granting = false;
+                return false;
+            }
             granting = false;
             if (ok)
-                SetStatus("Administrator helper connected. Firewall changes are ready.", Theme.Ok);
+            {
+                if (!advanced)
+                    SetStatus("Administrator helper connected. Firewall changes are ready.", Theme.Ok);
+            }
             else
+            {
                 SetStatus(
                     !string.IsNullOrWhiteSpace(failure)
                         ? failure
@@ -699,8 +794,99 @@ public static class NetworkProgramsWindow
                             ? "Administrator access was not granted."
                             : FirewallClient.LastError,
                     Theme.Danger);
+            }
             UpdateChrome();
             Rebuild(force: true);
+            return ok;
+        }
+
+        async Task SetAdvancedAsync(bool active)
+        {
+            if (closed) return;
+            if (advancedBusy || granting || FirewallClient.WarmingUp)
+            {
+                UpdateChrome();
+                return;
+            }
+            advancedWanted = active;
+            if (!active)
+            {
+                advancedBusy = true;
+                SetStatus("Turning off Advanced mode: returning to TCP-only measurement...", null);
+                UpdateChrome();
+                Rebuild(force: true);
+                try
+                {
+                    await NetworkEtwClient.DisableAsync();
+                }
+                catch (Exception e)
+                {
+                    Log.Write($"advanced mode: disable failed: {e.Message}");
+                }
+                if (closed)
+                {
+                    advancedBusy = false;
+                    return;
+                }
+                advancedBusy = false;
+                advancedWanted = false;
+                lastAdvancedOn = NetworkEtwClient.Enabled;
+                SetStatus("Advanced mode off: measuring TCP connections only.", Theme.Muted);
+                UpdateChrome();
+                Rebuild(force: true);
+                _ = LoadAsync(false);
+                return;
+            }
+
+            if (!AdminReady())
+            {
+                var granted = await GrantAsync(advanced: true);
+                if (closed) return;
+                if (!granted)
+                {
+                    advancedWanted = false;
+                    UpdateChrome();
+                    Rebuild(force: true);
+                    return;
+                }
+            }
+
+            advancedBusy = true;
+            advancedWanted = true;
+            SetStatus("Starting Advanced mode: measuring TCP and UDP traffic for every program...", null);
+            UpdateChrome();
+            Rebuild(force: true);
+            var started = false;
+            string failure = "";
+            try
+            {
+                started = await NetworkEtwClient.EnableAsync();
+            }
+            catch (Exception e)
+            {
+                failure = e.Message;
+            }
+            if (closed)
+            {
+                advancedBusy = false;
+                return;
+            }
+            advancedBusy = false;
+            if (started)
+            {
+                advancedWanted = true;
+                lastAdvancedOn = true;
+                SetStatus("Advanced mode on: measuring TCP and UDP traffic for every program.", Theme.Ok);
+            }
+            else
+            {
+                advancedWanted = false;
+                var error = !string.IsNullOrWhiteSpace(failure) ? failure : NetworkEtwClient.LastError;
+                SetStatus(string.IsNullOrWhiteSpace(error) ? "Could not start Advanced mode." : error, Theme.Danger);
+            }
+            UpdateChrome();
+            Rebuild(force: true);
+            if (started) _ = LoadAsync(false);
         }
 
         async Task ApplyGlobalAsync(string action)
@@ -864,6 +1050,10 @@ public static class NetworkProgramsWindow
         window.Trailing(UI.Button("Close", window.CloseOnce, primary: true));
 
         // Wire handlers only after every captured control exists, then start the live refresh.
+        onAdvancedToggle = active =>
+        {
+            if (!closed) _ = SetAdvancedAsync(active);
+        };
         onBlockingToggle = active =>
         {
             if (!busy && !closed) _ = ApplyGlobalAsync(active ? "resume" : "pause");

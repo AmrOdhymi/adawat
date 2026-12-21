@@ -817,8 +817,9 @@ Input media
 - **الفيديو:** عند وجود هدف حجم، يعاد الحساب والمحاولة إذا تجاوز الناتج الهدف.
 - **QR:** التحقق من قابلية القراءة عبر ZXing بعد التصميم، ودعم PNG/SVG.
 - **العربية:** `FlowDirection` و`XmlLanguage` وRTL في DOCX/RTF/HTML، وتصحيح ترتيب كلمات OCR.
-- **شبكة الحاجب:** نافذة **Network Programs** ترتّب البرامج حسب الاستهلاك اللحظي (مجموع ↓+↑ من NetworkProcessMonitor.AllPrograms() المبني على TCP ESTATS) وتعرض ↓/↑ لكل صف وتُحدَّث كل ثانيتين؛ UDP غير محسوب لكل برنامج.
-- **أوضاع الحجب الاتجاهية:** لكل برنامج في نافذة **Network Programs** منتقي Allowed / Block outbound / Block inbound / Block both؛ تُشتق الحالة من وجود قاعدة Adawat الصادرة والواردة (FirewallManager.DeriveModes → BlockMode)، ويضيف الفعل lock-out/lock-in/lock الاتجاه المطلوب ويحذف المعاكس، والإيقاف العام يشملها؛ وضعا outbound/both يعيدان ضبط اتصالات IPv4 TCP القائمة. Windows Firewall لا يتيح «حجب الرفع فقط» أو «حجب التنزيل فقط».
+- **شبكة الحاجب:** نافذة **Network Programs** ترتّب البرامج حسب الاستهلاك اللحظي (مجموع ↓+↑ من NetworkProcessMonitor.AllPrograms()) وتعرض ↓/↑ لكل صف وتُحدَّث كل ثانيتين؛ المصدر الافتراضي TCP ESTATS (IPv4/IPv6 غير المرتفع) فيغطي TCP فقط، ويظهر UDP ضمن إجمالي المحوّل واتصالات البرنامج دون معدل لكل برنامج.
+- **الوضع المتقدم (ETW):** مفتاح **Advanced mode** في شريط إدارة نافذة Network Programs يشغّل اختيارياً جلسة ETW مرتفعة على `Microsoft-Windows-Kernel-Network` (IPv4+IPv6، TCP+UDP) عبر `NetworkEtwSession`/`NetworkEtwRollingWindow` في Core و`NetworkEtwClient` في App (محلياً إن كان Adawat مرتفعاً أو عبر أنبوب المساعد المرتفع بأفعال `network-advanced-start`/`network-advanced-stop`/`network-rates`)، وتُحوَّل العدّادات التراكمية إلى معدلات/ثانية بنافذة متدحرجة نحو 1s وتُعرض شريحة TCP only/All traffic ووسم في لوحة الشريط ومصدر المعدل في التلميحات؛ عند الإيقاف أو فشل المساعد أو تقادم العينات (>3s) يعود `NetworkProcessMonitor` تلقائياً إلى TCP ESTATS.
+- **أوضاع الحجب الاتجاهية:** لكل برنامج في نافذة **Network Programs** منتقي Allowed / Block outbound / Block inbound / Block both؛ تُشتق الحالة من وجود قاعدة Adawat الصادرة والواردة (FirewallManager.DeriveModes → BlockMode)، ويضيف الفعل block-out/block-in/block الاتجاه المطلوب ويحذف المعاكس، والإيقاف العام يشملها؛ وضعا outbound/both يعيدان ضبط اتصالات IPv4 TCP القائمة. Windows Firewall لا يتيح «حجب الرفع فقط» أو «حجب التنزيل فقط».
 
 ---
 
@@ -1025,7 +1026,8 @@ build-installer.ps1
 | OCR يحتاج حزم لغة Windows | اللغة العربية تحتاج حزمة OCR مثبتة. |
 | حالة عامة ثابتة (Singletons) | صعوبة الاختبار والعزل، واحتمال تعارض بين نوافذ متعددة. |
 | لا اختبارات آلية | لا توجد مشاريع Unit/Integration Tests، والتحقق يدوي عبر Snapshots/CLI. |
-| قياس الشبكة لكل برنامج يغطي TCP فقط | معدلات ↓/↑ للبرامج تأتي من TCP ESTATS؛ UDP يظهر ضمن إجمالي المحوّل وفي قائمة الاتصالات لكن دون معدل لكل برنامج. |
+| قياس الشبكة لكل برنامج | المصدر الافتراضي TCP ESTATS (IPv4/IPv6) فيغطي TCP فقط؛ UDP لكل برنامج يتطلب تفعيل **Advanced mode** الذي يشغّل ETW مرتفعاً (`Microsoft-Windows-Kernel-Network`) بعد موافقة المدير، ويعود تلقائياً إلى TCP عند عدم توفر المساعد/التقادم. |
+| الوضع المتقدم يحتاج صلاحيات مدير | بدء جلسة ETW على Kernel-Network يتطلب UAC/مساعداً مرتفعاً؛ التحقق من التشغيل المرتفع والقياس الحي لـTCP+UDP بانتظار المستخدم. |
 | الحجب الاتجاهي في Windows Firewall | Block outbound يمنع الحزم الصادرة من البرنامج (بما فيها الردود) ويتطلب إعادة ضبط اتصالات IPv4 TCP القائمة؛ Block inbound يمنع محاولات الاتصال الواردة الجديدة فقط ولا يوقف اتصالات البرنامج الصادرة؛ لا يمكن حجب اتجاه نقل البيانات وحده داخل جلسة قائمة. |
 | لا Dependency Injection | الربط المباشر يقلل المرونة لكنه يبسّط التطبيق. |
 | بناء الواجهات برمجيًا | ملفات كبيرة وصعوبة فصل التصميم عن المنطق مقارنة بـ XAML/MVVM. |

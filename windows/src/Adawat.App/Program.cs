@@ -102,6 +102,7 @@ public static class Program
                 AutoFlush = true,
                 NewLine = "\n",
             };
+            using var networkEtw = new NetworkEtwSession();
 
             while (true)
             {
@@ -113,8 +114,47 @@ public static class Program
                 {
                     var request = JsonSerializer.Deserialize<FirewallRequest>(line, FirewallManager.LineJson)
                                   ?? throw new JsonException("The firewall request is empty.");
-                    if (string.Equals((request.Action ?? "").Trim(), "shutdown", StringComparison.OrdinalIgnoreCase)) break;
-                    response = FirewallManager.Execute(request);
+                    var action = (request.Action ?? "").Trim();
+                    if (string.Equals(action, "shutdown", StringComparison.OrdinalIgnoreCase)) break;
+                    if (string.Equals(action, "network-advanced-start", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var started = networkEtw.Start(out var error);
+                        Log.Write($"firewall helper: advanced mode start={started} {error}");
+                        response = new FirewallResponse
+                        {
+                            Success = started,
+                            NetworkAdvanced = started && networkEtw.IsRunning,
+                            Message = started
+                                ? "Advanced mode on: measuring TCP and UDP traffic for every program."
+                                : error,
+                        };
+                    }
+                    else if (string.Equals(action, "network-advanced-stop", StringComparison.OrdinalIgnoreCase))
+                    {
+                        networkEtw.Stop();
+                        Log.Write("firewall helper: advanced mode stopped");
+                        response = new FirewallResponse
+                        {
+                            Success = true,
+                            NetworkAdvanced = false,
+                            Message = "Advanced mode off: measuring TCP connections only.",
+                        };
+                    }
+                    else if (string.Equals(action, "network-rates", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var running = networkEtw.IsRunning;
+                        response = new FirewallResponse
+                        {
+                            Success = true,
+                            NetworkAdvanced = running,
+                            NetworkCounters = running ? networkEtw.Snapshot().ToList() : [],
+                            Message = running ? "" : "Advanced mode is not running.",
+                        };
+                    }
+                    else
+                    {
+                        response = FirewallManager.Execute(request);
+                    }
                 }
                 catch (JsonException)
                 {
@@ -334,6 +374,7 @@ public sealed class AdawatApp : Application
         Step("network monitor", NetworkMonitor.Stop);
         Step("storage monitor", StorageMonitor.Stop);
         Step("system monitor", SystemMonitor.Stop);
+        Step("advanced traffic", NetworkEtwClient.Shutdown);
         Step("firewall helper", FirewallClient.Shutdown);
         // Stops the elevated helper, PresentMon and the running logon-task instance before the UI
         // process goes away; the task definition stays for the next logon.

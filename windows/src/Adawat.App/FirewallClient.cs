@@ -108,6 +108,54 @@ internal static class FirewallClient
         }
     }
 
+    /// <summary>
+    /// Sends one network-measurement request to the elevated helper. Polling uses a short timeout
+    /// so a stopped helper cannot freeze the UI or hold the pipe gate for the firewall timeout.
+    /// </summary>
+    public static async Task<FirewallResponse> SendNetworkAsync(FirewallRequest request, CancellationToken token, int timeoutSeconds = 5)
+    {
+        await Gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (!await EnsureConnectedAsync(interactive: false).ConfigureAwait(false))
+                return Failure(
+                    string.IsNullOrWhiteSpace(_lastError)
+                        ? "Administrator access is not available. Press Grant access to approve it once."
+                        : _lastError,
+                    needsElevation: true);
+
+            try
+            {
+                await _writer!.WriteLineAsync(JsonSerializer.Serialize(request, FirewallManager.LineJson)).ConfigureAwait(false);
+                await _writer.FlushAsync().ConfigureAwait(false);
+
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+                var line = await _reader!.ReadLineAsync(timeout.Token).ConfigureAwait(false);
+                if (line is null)
+                {
+                    Disconnect();
+                    return Failure("The firewall helper closed the connection. Press Grant access to reconnect.", needsElevation: true);
+                }
+                return JsonSerializer.Deserialize<FirewallResponse>(line, FirewallManager.LineJson)
+                       ?? Failure("The firewall helper returned an empty answer.");
+            }
+            catch (OperationCanceledException)
+            {
+                Disconnect();
+                return Failure("The firewall helper did not answer in time. Press Grant access to reconnect.", needsElevation: true);
+            }
+            catch (Exception e)
+            {
+                Disconnect();
+                return Failure($"The firewall helper failed: {e.Message}", needsElevation: true);
+            }
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+
     /// <summary>Stops the elevated helper when Adawat exits.</summary>
     public static void Shutdown()
     {

@@ -92,6 +92,7 @@ internal sealed class TaskbarMonitorView : Grid
     private TextBlock? _networkTodayDown;
     private TextBlock? _networkTodayUp;
     private TextBlock? _networkEmpty;
+    private TextBlock? _networkMode;
     private readonly Border?[] _networkProgramRows = new Border?[NetworkTopCount];
     private readonly Image?[] _networkProgramIcons = new Image?[NetworkTopCount];
     private readonly TextBlock?[] _networkProgramFallbacks = new TextBlock?[NetworkTopCount];
@@ -285,6 +286,7 @@ internal sealed class TaskbarMonitorView : Grid
         _networkTodayDown = null;
         _networkTodayUp = null;
         _networkEmpty = null;
+        _networkMode = null;
         for (var i = 0; i < NetworkTopCount; i++)
         {
             _networkProgramRows[i] = null;
@@ -548,8 +550,19 @@ internal sealed class TaskbarMonitorView : Grid
         var topHeader = MutedText(9.5);
         topHeader.Text = "TOP PROGRAMS";
         topHeader.FontWeight = FontWeights.SemiBold;
-        topHeader.Margin = new Thickness(2, 0, 2, 6);
-        stack.Children.Add(topHeader);
+        var programMode = MutedText(8.5);
+        programMode.Text = "TCP only";
+        programMode.FontWeight = FontWeights.SemiBold;
+        programMode.HorizontalAlignment = HorizontalAlignment.Right;
+        programMode.ToolTip = "Live per-program rates come from TCP connections only. Turn on Advanced mode in Network Programs to include UDP.";
+        _networkMode = programMode;
+        var programHeader = new Grid { Margin = new Thickness(2, 0, 2, 6) };
+        programHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        programHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        programHeader.Children.Add(topHeader);
+        Grid.SetColumn(programMode, 1);
+        programHeader.Children.Add(programMode);
+        stack.Children.Add(programHeader);
 
         var programs = new StackPanel();
         for (var i = 0; i < NetworkTopCount; i++)
@@ -1651,6 +1664,16 @@ internal sealed class TaskbarMonitorView : Grid
             _networkTodayUp.Text = NetworkFormat.Bytes(today.Up, settings.TaskbarByteBase);
 
         var snapshot = NetworkProcessMonitor.Snapshot(NetworkTopCount);
+        var allTraffic = snapshot.Mode == NetworkTrafficMode.AllTraffic;
+        if (_networkMode is not null)
+        {
+            _networkMode.Text = allTraffic ? "All traffic" : "TCP only";
+            _networkMode.SetResourceReference(TextBlock.ForegroundProperty, allTraffic ? "Theme.Accent" : "Theme.Muted");
+            _networkMode.ToolTip = allTraffic
+                ? "Advanced mode is active: live per-program rates include TCP and UDP traffic measured by an elevated ETW session."
+                : "Live per-program rates come from TCP connections only. Turn on Advanced mode in Network Programs to include UDP.";
+        }
+        var rateSource = allTraffic ? "Rates: TCP + UDP (Advanced mode)" : "Rates: TCP connections only";
         for (var i = 0; i < NetworkTopCount; i++)
         {
             var row = _networkProgramRows[i];
@@ -1663,7 +1686,7 @@ internal sealed class TaskbarMonitorView : Grid
 
             var program = snapshot.Top[i];
             row.Visibility = Visibility.Visible;
-            row.ToolTip = string.IsNullOrWhiteSpace(program.Path) ? program.Name : program.Path;
+            row.ToolTip = (string.IsNullOrWhiteSpace(program.Path) ? program.Name : program.Path) + "\n" + rateSource;
             if (_networkProgramNames[i] is { } name) name.Text = program.Name;
             if (_networkProgramDown[i] is { } programDown)
                 programDown.Text = NetworkFormat.Rate(program.Down, settings.TaskbarRateUnit, settings.TaskbarByteBase);
