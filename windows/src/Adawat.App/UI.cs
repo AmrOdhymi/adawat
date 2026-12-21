@@ -792,6 +792,13 @@ public static class UI
         return style;
     }
 
+    private static CustomPopupPlacement[] SubmenuPlacement(Size popupSize, Size targetSize, Point offset) =>
+    [
+        // Prefer the right edge; if the screen has no room there, WPF picks the left placement.
+        new CustomPopupPlacement(new Point(targetSize.Width + 2, -5), PopupPrimaryAxis.Horizontal),
+        new CustomPopupPlacement(new Point(-popupSize.Width - 2, -5), PopupPrimaryAxis.Horizontal),
+    ];
+
     private static Style MenuItemStyle()
     {
         var template = new ControlTemplate(typeof(MenuItem));
@@ -831,9 +838,8 @@ public static class UI
         popup.SetValue(Popup.AllowsTransparencyProperty, true);
         popup.SetValue(Popup.FocusableProperty, false);
         popup.SetValue(Popup.PopupAnimationProperty, PopupAnimation.None);
-        popup.SetValue(Popup.PlacementProperty, PlacementMode.Right);
-        popup.SetValue(Popup.HorizontalOffsetProperty, 2.0);
-        popup.SetValue(Popup.VerticalOffsetProperty, -5.0);
+        popup.SetValue(Popup.PlacementProperty, PlacementMode.Custom);
+        popup.SetValue(Popup.CustomPopupPlacementCallbackProperty, new CustomPopupPlacementCallback(SubmenuPlacement));
         popup.SetBinding(Popup.IsOpenProperty, new Binding(nameof(MenuItem.IsSubmenuOpen))
         {
             RelativeSource = new RelativeSource(RelativeSourceMode.TemplatedParent),

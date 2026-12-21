@@ -4,6 +4,12 @@
 
 ---
 
+## [تحسين] — تقليم أدوات Tools وفتح القوائم الفرعية بجانب القائمة الأصلية (2026-12-21) 🟡 بانتظار التحقق الحي
+
+> **الحالة:** 2026-12-21. في `windows/src/Adawat.App/Tray.cs`: أُزيلت من Tools أدوات Extract Text وColor Picker وScreenshot وScan QR وBluetooth Transfer، وأُزيل الفاصل بين Quick Wheel وبقية الأدوات؛ بقيت Tools: Network Usage، Network Programs، Music، Translate، Quick Wheel، Launcher، Clipboard، Notepad، Documents، Spell Check، Record Screen، Make QR. وفي `windows/src/Adawat.App/UI.cs`: صار Popup القوائم الفرعية (`PART_Popup`) بوضع `PlacementMode.Custom` مع callback يعرض الموضع يمين العنصر أولاً ثم يسار العنصر عند عدم وجود مساحة على الشاشة (انقلاب تلقائي لليسار)، مع بقاء سهم العنصر الدال على القائمة الفرعية. **التحقق:** بناء Release بـ0 أخطاء (تحذيرات قائمة `NU1900` و`CS0108` و`CS9336`). ⚠️ فتح القائمة والتحقق البصري من موضع القائمة الفرعية والانقلاب لليسار قرب الحافة لم يُختبر يدوياً بعد. (S-203.)
+
+---
+
 ## [تحسين] — تثبيت صفوف TOP PROGRAMS وإزالة Open Network details وتنظيم Tools وأعمدة Network Programs (2026-12-21) 🟡 بانتظار التحقق الحي
 
 > **الحالة:** 2026-12-21. في `windows/src/Adawat.App/TaskbarMonitorView.cs`: أُزيل سطر `Open Network details` من أسفل لوحة شريط المهام (يبقى فتح Network Usage بالنقر على مراقب الشبكة)، وصارت صفوف `TOP PROGRAMS` الثلاثة ثابتة الارتفاع (`Height=42`) وظاهرة دائمًا حتى عند غياب البرامج، بأماكن فارغة شفافة (`Opacity=0.28`) بأيقونة كرة أرضية خفيفة تدل على إمكانية وجود برنامج، وتُملأ/تُفرَّغ تدريجيًا دون تغيير حجم اللوحة. وفي `windows/src/Adawat.App/Tray.cs`: أُزيلت **Translate Screen** من قائمة Tools الفرعية، وأُضيفت الأدوات ذات الواجهات القابلة للوصول: Launcher، Clipboard، Notepad، Documents، Extract Text، Spell Check، Color Picker، Screenshot، Record Screen، Make QR، Scan QR، Bluetooth Transfer (بعد فاصل). وفي `windows/src/Adawat.App/NetworkProgramsWindow.cs`: أُزيل خيار **Properties** وبقاء **Open file location**، ونُقلت قراءة ↓/↑ إلى عمود مستقل متمركز في وسط البطاقة بعد الاسم (بجانب منتقي FIREWALL وزر `⋯`)، وبقيت قراءة البرامج المتصلة من نفس `NetworkProcessMonitor` المنشور بلا قفل (`AllPrograms`/`Snapshot`) وكل ثانيتين. **التحقق:** بناء Release بـ0 أخطاء (تحذيرات قائمة `NU1900` و`CS0108` و`CS9336`)، ولقطات بعزل `ADAWAT_PROFILE_DIR` خرجت 0: `taskbar-network-panel` بلا `Open Network details` وبثلاثة أماكن فارغة خفيفة ثابتة، و`network-programs` بأعمدة الاسم/المعدلات المتمركزة/FIREWALL/`⋯` بلا Properties، و`network` بلا تغيير. ⚠️ فتح كل أدوات Tools الجديدة والتحقق التفاعلي من اللوحة والقوائم لم يُختبر يدوياً بعد (T-73). لم تُمس العمليات الحية ولا `%APPDATA%\Adawat` الحي. (S-202.)

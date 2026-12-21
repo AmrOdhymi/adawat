@@ -30,19 +30,13 @@ public static class Tray
             if (Native.GetCursorPos(out var cursor))
                 QuickWheel.ShowAt(new Point(cursor.X, cursor.Y));
         }, "\uE8B7"));
-        tools.Items.Add(new Separator());
         tools.Items.Add(Entry("Launcher", QuickLauncherWindow.Present, "\uE71D"));
         tools.Items.Add(Entry("Clipboard", ClipboardWindow.Present, "\uE77F"));
         tools.Items.Add(Entry("Notepad", NotepadWindow.Present, Catalog.Icons.Edit));
         tools.Items.Add(Entry("Documents", Adawat.App.Documents.DocumentViewer.PickOrPresent, Catalog.Icons.Document));
-        tools.Items.Add(Entry("Extract Text", TextOverlayWindow.Launch, Catalog.Icons.TextScan));
         tools.Items.Add(Entry("Spell Check", SpellCheckWindow.Present, "\uE73E"));
-        tools.Items.Add(Entry("Color Picker", ColorPicker.Launch, Catalog.Icons.Eyedropper));
-        tools.Items.Add(Entry("Screenshot", () => ScreenCapture.StartSnipping(), Catalog.Icons.Camera));
         tools.Items.Add(Entry("Record Screen", ScreenRecording.Launch, Catalog.Icons.Record));
         tools.Items.Add(Entry("Make QR", () => ToolWindows.Open("qr", []), Catalog.Icons.Qr));
-        tools.Items.Add(Entry("Scan QR", QrScanner.StartScan, Catalog.Icons.Crop));
-        tools.Items.Add(Entry("Bluetooth Transfer", BluetoothSender.OpenBluetoothTransfer, Catalog.Icons.Bluetooth));
         menu.Items.Add(tools);
         menu.Items.Add(new Separator());
         menu.Items.Add(Entry("New Float", () => Floats.Create([]), "\uE840"));
