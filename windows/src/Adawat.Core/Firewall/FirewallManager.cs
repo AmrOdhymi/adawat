@@ -9,6 +9,15 @@ using System.Text.Json;
 
 namespace Adawat.Core.Firewall;
 
+/// <summary>Which traffic direction Adawat blocks for one program.</summary>
+public enum BlockMode
+{
+    Allowed = 0,
+    Outbound = 1,
+    Inbound = 2,
+    Both = 3,
+}
+
 /// <summary>A block/unblock/list request sent to Adawat's elevated firewall helper.</summary>
 public sealed class FirewallRequest
 {
@@ -34,6 +43,7 @@ public sealed class FirewallResponse
     public string Message { get; set; } = "";
     public bool Blocked { get; set; }
     public List<string> BlockedPaths { get; set; } = [];
+    public Dictionary<string, BlockMode> BlockModes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<FirewallRuleInfo> Rules { get; set; } = [];
     public bool AllBlocked { get; set; }
     public bool BlockingEnabled { get; set; }
@@ -47,16 +57,17 @@ public sealed class FirewallState
     public bool Readable { get; init; }
     public IReadOnlyList<FirewallRuleInfo> Rules { get; init; } = [];
     public IReadOnlySet<string> BlockedPaths { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlyDictionary<string, BlockMode> BlockModes { get; init; } = new Dictionary<string, BlockMode>(StringComparer.OrdinalIgnoreCase);
     public bool BlockingEnabled { get; init; }
     public bool AllBlocked { get; init; }
     public bool Elevated { get; init; }
 }
 
 /// <summary>
-/// Manages Adawat-owned block rules in Windows Firewall. Per-program rules are created in both
-/// directions for one executable path, and a separate pair of rules can block every connection
-/// without exception. Reading works unelevated. Changes run in a short-lived elevated copy of
-/// Adawat, or in a persistent elevated helper so the user approves UAC only once.
+/// Manages Adawat-owned block rules in Windows Firewall. Per-program rules can block outbound
+/// traffic, inbound traffic, or both for one executable path, and a separate pair of rules can
+/// block every connection without exception. Reading works unelevated. Changes run in a short-lived
+/// elevated copy of Adawat, or in a persistent elevated helper so the user approves UAC only once.
 /// </summary>
 public static class FirewallManager
 {
@@ -163,6 +174,7 @@ public static class FirewallManager
                 Message = FriendlyError(e),
                 Blocked = state.Readable && !string.IsNullOrEmpty(request.Path) && state.BlockedPaths.Contains(NormalizeOrEmpty(request.Path)),
                 BlockedPaths = state.BlockedPaths.ToList(),
+                BlockModes = state.BlockModes.ToDictionary(p => p.Key, p => p.Value, StringComparer.OrdinalIgnoreCase),
                 Rules = state.Rules.ToList(),
                 AllBlocked = state.AllBlocked,
                 BlockingEnabled = state.BlockingEnabled,
@@ -204,7 +216,9 @@ public static class FirewallManager
         return action switch
         {
             "list" => ListResponse("Firewall rules loaded."),
-            "block" => Block(request.Path),
+            "block" => Block(request.Path, BlockMode.Both),
+            "block-out" => Block(request.Path, BlockMode.Outbound),
+            "block-in" => Block(request.Path, BlockMode.Inbound),
             "unblock" => Unblock(request.Path),
             "pause" => SetPerAppEnabled(false),
             "resume" => SetPerAppEnabled(true),
@@ -231,6 +245,7 @@ public static class FirewallManager
             Message = message,
             Blocked = blockedPath != null && state.BlockedPaths.Contains(blockedPath),
             BlockedPaths = state.BlockedPaths.ToList(),
+            BlockModes = state.BlockModes.ToDictionary(p => p.Key, p => p.Value, StringComparer.OrdinalIgnoreCase),
             Rules = state.Rules.ToList(),
             AllBlocked = state.AllBlocked,
             BlockingEnabled = state.BlockingEnabled,
@@ -238,7 +253,7 @@ public static class FirewallManager
         };
     }
 
-    private static FirewallResponse Block(string rawPath)
+    private static FirewallResponse Block(string rawPath, BlockMode mode)
     {
         var path = NormalizePath(rawPath);
         if (Directory.Exists(path))
@@ -247,37 +262,56 @@ public static class FirewallManager
             return Failure($"The program file no longer exists: {path}");
         RequireElevation();
 
+        var file = Path.GetFileName(path);
+        var wantOut = mode is BlockMode.Outbound or BlockMode.Both;
+        var wantIn = mode is BlockMode.Inbound or BlockMode.Both;
+        if (!wantOut && !wantIn) return Failure("Choose a direction to block.");
+
         // The global pause keeps all per-program rules disabled, including one added while paused.
         var perApp = ReadRules().Where(r => !r.All).ToList();
         var paused = perApp.Count > 0 && perApp.All(r => !r.Enabled);
         var enabled = !paused;
 
-        // Add missing directions and align existing ones, so an old half-created rule
-        // can never make the UI claim the program is blocked when it is not.
-        AddRule(RuleNameFor(path), path, DirectionOut, enabled);
-        AddRule(InboundRuleNameFor(path), path, DirectionIn, enabled);
-        if (enabled) CloseExistingTcp(path);
+        // Set exactly the requested directions: add missing rules, align existing ones,
+        // and remove the opposite direction when switching modes.
+        if (wantOut) AddRule(RuleNameFor(path), path, DirectionOut, enabled);
+        else DeleteRule(RuleNameFor(path));
+        if (wantIn) AddRule(InboundRuleNameFor(path), path, DirectionIn, enabled);
+        else DeleteRule(InboundRuleNameFor(path));
+        if (enabled && wantOut) CloseExistingTcp(path);
 
         var state = ReadStateInternal();
         var outbound = FindRule(state.Rules, RuleNameFor(path));
         var inbound = FindRule(state.Rules, InboundRuleNameFor(path));
-        var blocked = state.BlockedPaths.Contains(path);
-        var verified = blocked && outbound is { Enabled: var outEnabled } && inbound is { Enabled: var inEnabled } &&
-                       outEnabled == enabled && inEnabled == enabled;
+        var modesMatch = state.BlockModes.TryGetValue(path, out var actualMode) && actualMode == mode;
+        var verified = modesMatch &&
+                       (outbound != null) == wantOut && (inbound != null) == wantIn &&
+                       (!wantOut || outbound!.Enabled == enabled) &&
+                       (!wantIn || inbound!.Enabled == enabled);
         if (!verified)
             return BuildResponse(
                 paused
-                    ? $"Windows Firewall did not keep the paused block rules for {Path.GetFileName(path)}."
-                    : $"Windows Firewall did not activate the block rules for {Path.GetFileName(path)}.",
+                    ? $"Windows Firewall did not keep the paused {ModeTitle(mode)} rules for {file}."
+                    : $"Windows Firewall did not activate the {ModeTitle(mode)} rules for {file}.",
                 false,
                 path);
-        return BuildResponse(
-            paused
-                ? $"Block rule for {Path.GetFileName(path)} added while blocking is paused. Resume blocking to enforce it."
-                : $"Blocked internet access for {Path.GetFileName(path)}.",
-            true,
-            path);
+        var message = paused
+            ? $"{ModeTitle(mode)} block rule for {file} added while blocking is paused. Resume blocking to enforce it."
+            : mode switch
+            {
+                BlockMode.Outbound => $"Blocked outbound traffic for {file}.",
+                BlockMode.Inbound => $"Blocked inbound traffic for {file}.",
+                _ => $"Blocked internet access for {file}.",
+            };
+        return BuildResponse(message, true, path);
     }
+
+    private static string ModeTitle(BlockMode mode) => mode switch
+    {
+        BlockMode.Outbound => "outbound",
+        BlockMode.Inbound => "inbound",
+        _ => "outbound and inbound",
+    };
 
     private static FirewallResponse Unblock(string rawPath)
     {
@@ -537,16 +571,32 @@ public static class FirewallManager
         var blockedPaths = new HashSet<string>(
             perApp.Where(r => !string.IsNullOrWhiteSpace(r.Path)).Select(r => r.Path),
             StringComparer.OrdinalIgnoreCase);
+        var modes = DeriveModes(perApp);
         return new FirewallState
         {
             Readable = true,
             Rules = rules,
             BlockedPaths = blockedPaths,
+            BlockModes = modes,
             BlockingEnabled = perApp.Count > 0 && perApp.All(r => r.Enabled),
             AllBlocked = rules.Any(r => r.All && r.Enabled && !r.Inbound) &&
                          rules.Any(r => r.All && r.Enabled && r.Inbound),
             Elevated = IsElevated(),
         };
+    }
+
+    /// <summary>Per-path block mode derived from the presence of outbound and inbound rules.</summary>
+    public static Dictionary<string, BlockMode> DeriveModes(IEnumerable<FirewallRuleInfo> rules)
+    {
+        var modes = new Dictionary<string, BlockMode>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rule in rules)
+        {
+            if (rule.All || string.IsNullOrWhiteSpace(rule.Path)) continue;
+            modes.TryGetValue(rule.Path, out var mode);
+            mode |= rule.Inbound ? BlockMode.Inbound : BlockMode.Outbound;
+            modes[rule.Path] = mode;
+        }
+        return modes;
     }
 
     private static FirewallRuleInfo? FindRule(IReadOnlyList<FirewallRuleInfo> rules, string name) =>
@@ -598,7 +648,7 @@ public static class FirewallManager
     private static FirewallResponse Failure(string message) => new() { Success = false, Message = message };
 
     private static bool IsModification(string action) => (action ?? "").Trim().ToLowerInvariant() is
-        "block" or "unblock" or "pause" or "resume" or "set-enabled" or "block-all" or "unblock-all";
+        "block" or "block-out" or "block-in" or "unblock" or "pause" or "resume" or "set-enabled" or "block-all" or "unblock-all";
 
     private static string FriendlyError(Exception e)
     {

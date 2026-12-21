@@ -39,6 +39,7 @@ public static class NetworkProgramsWindow
         window.SizeToContent = SizeToContent.Manual;
         var all = new List<NetworkProgramInfo>();
         var blocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var modes = new Dictionary<string, BlockMode>(StringComparer.OrdinalIgnoreCase);
         var busy = false;
         var scanning = false;
         var granting = false;
@@ -66,7 +67,7 @@ public static class NetworkProgramsWindow
         Grid.SetColumn(updated, 1);
         summaryRow.Children.Add(updated);
 
-        var intro = UI.Caption("Live view of programs using TCP/UDP endpoints outside loopback, ordered by live traffic. Blocking creates outbound and inbound Windows Firewall rules for the executable, applies to every running instance, and resets existing IPv4 TCP connections so the block takes effect immediately. Live download and upload rates come from TCP connections; UDP traffic is not attributed per program.").Pad(0, 4);
+        var intro = UI.Caption("Live view of programs using TCP/UDP endpoints outside loopback, ordered by live traffic. Choose Allowed, Block outbound, Block inbound or Block both per program. Blocking creates Windows Firewall block rules for the executable in the chosen direction(s), applies to every running instance, and outbound modes reset existing IPv4 TCP connections so the block takes effect immediately. Live download and upload rates come from TCP connections; UDP traffic is not attributed per program.").Pad(0, 4);
 
         // ---- Administrator helper strip ------------------------------------
         var adminDot = new Border
@@ -300,6 +301,28 @@ public static class NetworkProgramsWindow
                 $"{c.Protocol} {c.State}  {c.LocalDisplay} -> {c.RemoteDisplay}  (PID {c.ProcessId})"));
         }
 
+        BlockMode ModeOf(NetworkProgramInfo program)
+        {
+            if (!program.CanBlock || string.IsNullOrWhiteSpace(program.Path)) return BlockMode.Allowed;
+            if (modes.TryGetValue(program.Path, out var mode)) return mode;
+            return blocked.Contains(program.Path) ? BlockMode.Both : BlockMode.Allowed;
+        }
+
+        static string ModeLabel(BlockMode mode) => mode switch
+        {
+            BlockMode.Outbound => "Outbound blocked",
+            BlockMode.Inbound => "Inbound blocked",
+            BlockMode.Both => "Blocked",
+            _ => "Allowed",
+        };
+
+        void CopyModes(IEnumerable<KeyValuePair<string, BlockMode>> source)
+        {
+            modes.Clear();
+            foreach (var pair in source)
+                if (!string.IsNullOrWhiteSpace(pair.Key)) modes[pair.Key] = pair.Value;
+        }
+
         Border EmptyCard(string message)
         {
             var text = UI.Text(message, 12.5, color: Theme.Muted, wrap: true);
@@ -314,7 +337,8 @@ public static class NetworkProgramsWindow
 
         Border BuildRow(NetworkProgramInfo program, out TextBlock downText, out TextBlock upText)
         {
-            var isBlocked = program.CanBlock && blocked.Contains(program.Path);
+            var mode = ModeOf(program);
+            var isBlocked = mode != BlockMode.Allowed;
             var activeBlock = isBlocked && blockingEnabled;
             var iconSource = ProgramIcon.Get(program.Path, 40);
             FrameworkElement tileChild;
@@ -355,7 +379,8 @@ public static class NetworkProgramsWindow
                     Padding = new Thickness(7, 1, 7, 1),
                     Margin = new Thickness(8, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Child = UI.Text(activeBlock ? "Blocked" : "Paused", 10.5, FontWeights.SemiBold, activeBlock ? Theme.Danger : Theme.Muted),
+                    Child = UI.Text(activeBlock ? ModeLabel(mode) : "Paused", 10.5, FontWeights.SemiBold, activeBlock ? Theme.Danger : Theme.Muted),
+                    ToolTip = activeBlock ? ModeLabel(mode) : $"{ModeLabel(mode)} · rules paused",
                 }.Radius("Theme.RadiusSmall");
                 Grid.SetColumn(badge, 1);
                 nameRow.Children.Add(badge);
@@ -408,23 +433,39 @@ public static class NetworkProgramsWindow
             var action = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             if (program.CanBlock)
             {
-                var button = isBlocked
-                    ? UI.Button("Unblock", () => { _ = ToggleAsync(program); }, icon: "\uE785")
-                    : UI.Button("Block Internet", () => { _ = ToggleAsync(program); }, icon: "\uE72E");
-                button.MinWidth = 126;
-                button.HorizontalAlignment = HorizontalAlignment.Center;
-                button.IsEnabled = !busy && !allBlocked;
-                button.ToolTip = allBlocked
+                var options = new (BlockMode Value, string Title)[]
+                {
+                    (BlockMode.Allowed, "Allowed"),
+                    (BlockMode.Outbound, "Block outbound"),
+                    (BlockMode.Inbound, "Block inbound"),
+                    (BlockMode.Both, "Block both"),
+                };
+                var picker = UI.Picker(options, mode, next =>
+                    window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                    {
+                        _ = SetModeAsync(program, next);
+                    })));
+                picker.MinWidth = 126;
+                picker.Width = 132;
+                picker.FontSize = 11.5;
+                picker.HorizontalAlignment = HorizontalAlignment.Center;
+                picker.IsEnabled = !busy && !allBlocked;
+                picker.ToolTip = allBlocked
                     ? "Allow all connections first to change per-program blocking"
-                    : isBlocked
-                        ? "Remove Adawat's block rules for this executable"
-                        : "Add Windows Firewall outbound and inbound block rules for this executable";
-                action.Children.Add(button);
-                var note = UI.Caption(isBlocked
-                    ? activeBlock ? "Rules active" : "Rules paused"
-                    : allBlocked
+                    : "Allowed: no Adawat block rules. Block outbound: stops traffic this program sends and resets its existing IPv4 TCP connections. Block inbound: stops other computers opening new connections to it. Block both: outbound and inbound rules. Applies to every running instance.";
+                action.Children.Add(picker);
+                var note = UI.Caption(mode == BlockMode.Allowed
+                    ? allBlocked
                         ? "Blocked by Block all"
-                        : program.HasActiveConnection ? "Active connection" : "Allowed");
+                        : program.HasActiveConnection ? "Active connection" : "Allowed"
+                    : activeBlock
+                        ? mode switch
+                        {
+                            BlockMode.Outbound => "Outbound rules active",
+                            BlockMode.Inbound => "Inbound rules active",
+                            _ => "Rules active",
+                        }
+                        : "Rules paused");
                 note.HorizontalAlignment = HorizontalAlignment.Center;
                 note.Margin = new Thickness(0, 3, 0, 0);
                 action.Children.Add(note);
@@ -463,6 +504,7 @@ public static class NetworkProgramsWindow
             $"{busy}\n{granting}\n{blockingEnabled}\n{allBlocked}\n{readable}\n" +
             string.Join("\n", all.Select(p => $"{p.Path}|{p.Name}|{string.Join(",", p.ProcessIds)}|" +
                 string.Join(";", p.Connections.Select(c => $"{c.Protocol},{c.LocalAddress},{c.LocalPort},{c.RemoteAddress},{c.RemotePort},{c.State},{c.ProcessId}")))) +
+            "\n" + string.Join("\n", modes.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => $"{p.Key}={p.Value}")) +
             "\n" + string.Join("\n", blocked.OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
 
         string RowKey(NetworkProgramInfo program) => string.IsNullOrWhiteSpace(program.Path)
@@ -565,6 +607,7 @@ public static class NetworkProgramsWindow
         {
             stateVersion++;
             blocked = new HashSet<string>(result.BlockedPaths, StringComparer.OrdinalIgnoreCase);
+            CopyModes(result.BlockModes);
             blockingEnabled = result.BlockingEnabled;
             allBlocked = result.AllBlocked;
             all = all
@@ -597,6 +640,7 @@ public static class NetworkProgramsWindow
                     if (readable)
                     {
                         blocked = new HashSet<string>(snapshot.state.BlockedPaths, StringComparer.OrdinalIgnoreCase);
+                        CopyModes(snapshot.state.BlockModes);
                         blockingEnabled = snapshot.state.BlockingEnabled;
                         allBlocked = snapshot.state.AllBlocked;
                     }
@@ -724,26 +768,48 @@ public static class NetworkProgramsWindow
             if (confirmed && !closed) await ApplyGlobalAsync("block-all");
         }
 
-        async Task ToggleAsync(NetworkProgramInfo program)
+        async Task SetModeAsync(NetworkProgramInfo program, BlockMode next)
         {
-            if (busy || closed || !program.CanBlock) return;
-            if (allBlocked)
+            if (closed) return;
+            if (busy || allBlocked || !program.CanBlock || string.IsNullOrWhiteSpace(program.Path))
             {
-                SetStatus("Allow all connections first to change per-program blocking.", Theme.Danger);
+                if (!busy && allBlocked) SetStatus("Allow all connections first to change per-program blocking.", Theme.Danger);
+                Rebuild(force: true);
                 return;
             }
-            var isBlocked = blocked.Contains(program.Path);
-            if (!isBlocked)
+            var current = ModeOf(program);
+            if (next == current) return;
+            if (next != BlockMode.Allowed)
             {
                 var warning = IsSharedSystemHost(program.Name)
                     ? "\n\nWarning: this executable is shared by core Windows components. Blocking it can disrupt other system or network functions."
                     : "";
-                var confirmed = ConfirmDialog.Ask(
-                    window,
-                    "Block internet access?",
-                    $"Block internet access for {program.Name}?\n\n{program.Path}\n\nAdawat adds Windows Firewall outbound and inbound block rules for this executable across all network profiles and resets its existing IPv4 TCP connections. Every running instance of this program loses network access.{warning}",
-                    "Block");
-                if (!confirmed || closed) return;
+                var detail = next switch
+                {
+                    BlockMode.Outbound =>
+                        $"Block outbound traffic for {program.Name}?\n\n{program.Path}\n\nAdawat adds a Windows Firewall outbound block rule for this executable across all network profiles and resets its existing IPv4 TCP connections. This program cannot send traffic to the internet or other computers; incoming connection attempts are not blocked by this direction.{warning}",
+                    BlockMode.Inbound =>
+                        $"Block inbound traffic for {program.Name}?\n\n{program.Path}\n\nAdawat adds a Windows Firewall inbound block rule for this executable across all network profiles. Other computers cannot open new connections to this program; outbound connections it starts are not blocked by this direction.{warning}",
+                    _ =>
+                        $"Block internet access for {program.Name}?\n\n{program.Path}\n\nAdawat adds Windows Firewall outbound and inbound block rules for this executable across all network profiles and resets its existing IPv4 TCP connections. Every running instance of this program loses network access.{warning}",
+                };
+                var title = next switch
+                {
+                    BlockMode.Outbound => "Block outbound traffic?",
+                    BlockMode.Inbound => "Block inbound traffic?",
+                    _ => "Block internet access?",
+                };
+                var confirm = next switch
+                {
+                    BlockMode.Outbound => "Block outbound",
+                    BlockMode.Inbound => "Block inbound",
+                    _ => "Block",
+                };
+                if (!ConfirmDialog.Ask(window, title, detail, confirm) || closed)
+                {
+                    Rebuild(force: true);
+                    return;
+                }
             }
             if (!AdminReady())
             {
@@ -752,15 +818,21 @@ public static class NetworkProgramsWindow
                     ? "Waiting for administrator approval..."
                     : "Administrator access is needed. Press Grant access above.",
                     waiting ? Theme.Muted : Theme.Danger);
+                Rebuild(force: true);
                 return;
             }
 
+            var action = next switch
+            {
+                BlockMode.Outbound => "block-out",
+                BlockMode.Inbound => "block-in",
+                BlockMode.Both => "block",
+                _ => "unblock",
+            };
             busy = true;
-            SetStatus(
-                isBlocked
-                    ? $"Unblocking {program.Name}..."
-                    : $"Blocking {program.Name}...",
-                null);
+            SetStatus(next == BlockMode.Allowed
+                ? $"Unblocking {program.Name}..."
+                : $"Updating firewall rules for {program.Name}...", null);
             UpdateChrome();
             Rebuild(force: true);
 
@@ -769,7 +841,7 @@ public static class NetworkProgramsWindow
             {
                 result = await FirewallClient.ApplyAsync(new FirewallRequest
                 {
-                    Action = isBlocked ? "unblock" : "block",
+                    Action = action,
                     Path = program.Path,
                 });
             }
