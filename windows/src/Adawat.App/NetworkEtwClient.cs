@@ -182,6 +182,7 @@ internal static class NetworkEtwClient
                         Log.Write($"advanced mode: helper poll failed: {_lastError}");
                         _enabled = false;
                         NetworkProcessMonitor.ResetAdvanced();
+                        FirewallStatusCache.Refresh();
                         return;
                     }
                     counters = response.NetworkCounters ?? [];

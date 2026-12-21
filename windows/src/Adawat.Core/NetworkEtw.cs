@@ -33,7 +33,8 @@ public sealed class NetworkEtwRollingWindow
 {
     private const double RateWindowSeconds = 1.0;
     private const double ResetGapSeconds = 10;
-    private const double FreshSeconds = 3.0;
+    /// <summary>How long an advanced-mode sample stays valid before falling back to TCP-only.</summary>
+    public const double FreshSeconds = 3.0;
     private const double ClockEpsilon = 0.02;
     private const double MaxCounterBytes = 1UL << 46;
 

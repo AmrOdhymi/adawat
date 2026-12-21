@@ -86,6 +86,9 @@ internal sealed class TaskbarMonitorView : Grid
     private TextBlock _netDown = null!;
     private Popup? _networkPopup;
     private Border? _networkPanel;
+    private Border? _blockerButton;
+    private TextBlock? _blockerIcon;
+    private bool _blockerHover;
     private TextBlock? _networkAdapter;
     private TextBlock? _networkDown;
     private TextBlock? _networkUp;
@@ -234,8 +237,10 @@ internal sealed class TaskbarMonitorView : Grid
     {
         Update();
         if (!_timer.IsEnabled) _timer.Start();
+        FirewallStatusCache.Start();
         if (_subscribed) return;
         _subscribed = true;
+        FirewallStatusCache.Changed += OnFirewallStatusChanged;
         MusicLibrary.Changed += UpdateMusic;
         MusicPlayer.Changed += UpdateMusic;
         NetworkMonitor.Sampled += OnNetworkSampled;
@@ -249,6 +254,7 @@ internal sealed class TaskbarMonitorView : Grid
         _networkOpenTimer.Stop();
         _networkCloseTimer.Stop();
         CloseNetworkPopup();
+        FirewallStatusCache.Changed -= OnFirewallStatusChanged;
         if (!_subscribed) return;
         _subscribed = false;
         MusicLibrary.Changed -= UpdateMusic;
@@ -264,6 +270,22 @@ internal sealed class TaskbarMonitorView : Grid
         {
             if (_subscribed) UpdateNetwork();
         }));
+    }
+
+    /// <summary>Repaints the blocker status icon after an off-thread firewall state refresh.</summary>
+    private void OnFirewallStatusChanged()
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        try
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (_networkPanel is not null) UpdateBlockerBadge();
+            }));
+        }
+        catch (InvalidOperationException)
+        {
+        }
     }
 
     /// <summary>Builds the row for a layout, or clears up when the layout is unchanged.</summary>
@@ -287,6 +309,9 @@ internal sealed class TaskbarMonitorView : Grid
         _networkTodayUp = null;
         _networkEmpty = null;
         _networkMode = null;
+        _blockerButton = null;
+        _blockerIcon = null;
+        _blockerHover = false;
         for (var i = 0; i < NetworkTopCount; i++)
         {
             _networkProgramRows[i] = null;
@@ -450,36 +475,42 @@ internal sealed class TaskbarMonitorView : Grid
 
         var stack = new StackPanel();
 
-        var header = new Grid();
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var title = MutedText(9.5);
-        title.Text = "NETWORK MONITOR";
-        title.FontWeight = FontWeights.SemiBold;
-        title.Margin = new Thickness(2, 0, 2, 0);
-        header.Children.Add(title);
-
-        var live = new StackPanel
+        var header = new Grid { Height = 24 };
+        var blocker = new Border
         {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
+            Width = 24, Height = 24, CornerRadius = new CornerRadius(6), Background = Brushes.Transparent,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            Cursor = Cursors.Hand, ToolTip = "Checking program blocker status...",
         };
-        var liveDot = new Ellipse { Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 0) };
-        liveDot.SetResourceReference(Shape.FillProperty, "Theme.Ok");
-        var liveText = MutedText(8.5);
-        liveText.Text = "LIVE";
-        liveText.FontWeight = FontWeights.SemiBold;
-        live.Children.Add(liveDot);
-        live.Children.Add(liveText);
-        Grid.SetColumn(live, 1);
-        header.Children.Add(live);
+        var blockerGlyph = UI.Icon("\uE72E", 14, Theme.Muted);
+        blocker.Child = blockerGlyph;
+        blocker.MouseEnter += (_, _) =>
+        {
+            _blockerHover = true;
+            ApplyBlockerBackground();
+        };
+        blocker.MouseLeave += (_, _) =>
+        {
+            _blockerHover = false;
+            ApplyBlockerBackground();
+        };
+        blocker.MouseLeftButtonUp += (_, e) =>
+        {
+            CloseNetworkPopup();
+            NetworkProgramsWindow.Present();
+            e.Handled = true;
+        };
+        _blockerButton = blocker;
+        _blockerIcon = blockerGlyph;
+        header.Children.Add(blocker);
         stack.Children.Add(header);
 
         _networkAdapter = ValueText(14.5);
         _networkAdapter.Text = "No network adapter";
         _networkAdapter.TextTrimming = TextTrimming.CharacterEllipsis;
-        _networkAdapter.Margin = new Thickness(2, 4, 2, 10);
+        _networkAdapter.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _networkAdapter.TextAlignment = TextAlignment.Center;
+        _networkAdapter.Margin = new Thickness(2, 2, 2, 10);
         stack.Children.Add(_networkAdapter);
 
         Border RateCard(string label, bool up, out TextBlock value)
@@ -1639,9 +1670,58 @@ internal sealed class TaskbarMonitorView : Grid
         UpdateNetworkPopup();
     }
 
+    private void ApplyBlockerBackground()
+    {
+        if (_blockerButton is null) return;
+        if (_blockerHover)
+        {
+            _blockerButton.SetResourceReference(Border.BackgroundProperty, "Theme.ButtonFill");
+            return;
+        }
+        var active = FirewallStatusCache.Current is { Known: true, HelperReady: true, BlockingActive: true };
+        if (active)
+            _blockerButton.SetResourceReference(Border.BackgroundProperty, "Theme.AccentSoft");
+        else
+            _blockerButton.Background = Brushes.Transparent;
+    }
+
+    /// <summary>Colours the blocker shortcut from the cached firewall state without touching COM.</summary>
+    private void UpdateBlockerBadge()
+    {
+        if (_blockerButton is null || _blockerIcon is null) return;
+        var status = FirewallStatusCache.Current;
+        if (!status.Known)
+        {
+            _blockerIcon.SetResourceReference(TextBlock.ForegroundProperty, "Theme.Muted");
+            _blockerButton.ToolTip = "Checking program blocker status...";
+            ApplyBlockerBackground();
+            return;
+        }
+
+        var active = status.BlockingActive && status.HelperReady;
+        _blockerIcon.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            !status.Readable ? "Theme.Danger" : active ? "Theme.Ok" : !status.HelperReady ? "Theme.Danger" : "Theme.Muted");
+        _blockerButton.ToolTip = !status.Readable
+            ? "Could not read Windows Firewall state. Click to open Network Programs."
+            : active
+                ? status.AllBlocked
+                    ? "Program blocker active: all network connections are blocked and the administrator helper is ready. Click to open Network Programs."
+                    : "Program blocker active: Blocking is on and the administrator helper is ready. Click to open Network Programs."
+                : !status.HelperReady
+                    ? status.BlockingActive
+                        ? "Blocking rules are on, but the administrator helper is not connected. Click to open Network Programs and grant access."
+                        : "Program blocker is off and administrator access is not granted. Click to open Network Programs."
+                    : status.BlockedCount > 0
+                        ? "Program blocker paused: Blocking is switched off. Click to open Network Programs."
+                        : "Program blocker is off: no programs are blocked. Click to open Network Programs.";
+        ApplyBlockerBackground();
+    }
+
     private void UpdateNetworkPopup()
     {
         if (_networkPanel is null) return;
+        UpdateBlockerBadge();
         var settings = Settings.Current;
         var selected = NetworkMonitor.Selected();
         var (down, up) = selected is null ? default : NetworkMonitor.LiveRate(selected.Id);

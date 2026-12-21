@@ -51,16 +51,35 @@ public static class NetworkProcessMonitor
     private static double _lastAt;
     private static int _sampling;
 
+    // Readers on the UI thread never wait on Gate while a connection-table sample or ETW ingest
+    // is running. Each publish swaps an immutable view; rates lists are replaced, never mutated.
+    private sealed record PublishedState(
+        bool TcpReady,
+        IReadOnlyList<NetworkProcessRate> TcpRates,
+        bool AdvancedReady,
+        IReadOnlyList<NetworkProcessRate> AdvancedRates,
+        double AdvancedLastAt);
+
+    private static volatile PublishedState _published = new(false, [], false, [], 0);
+
+    private static void PublishLocked() => _published = new PublishedState(
+        _ready,
+        _ranked,
+        AdvancedWindow.Ready,
+        AdvancedWindow.Rates,
+        AdvancedWindow.LastAt);
+
+    private static bool AdvancedActive(PublishedState state, double now) =>
+        state.AdvancedReady && state.AdvancedLastAt > 0 && now >= state.AdvancedLastAt &&
+        now - state.AdvancedLastAt <= NetworkEtwRollingWindow.FreshSeconds;
+
     /// <summary>True once two consecutive samples produced live rates (or confirmed idle).</summary>
     public static bool IsReady
     {
         get
         {
-            lock (Gate)
-            {
-                var now = Clock.Elapsed.TotalSeconds;
-                return AdvancedActiveLocked(now) ? AdvancedWindow.Ready : _ready;
-            }
+            var state = _published;
+            return AdvancedActive(state, Clock.Elapsed.TotalSeconds) ? state.AdvancedReady : state.TcpReady;
         }
     }
 
@@ -69,12 +88,10 @@ public static class NetworkProcessMonitor
     {
         get
         {
-            lock (Gate)
-                return AdvancedActiveLocked(Clock.Elapsed.TotalSeconds) ? NetworkTrafficMode.AllTraffic : NetworkTrafficMode.TcpOnly;
+            var state = _published;
+            return AdvancedActive(state, Clock.Elapsed.TotalSeconds) ? NetworkTrafficMode.AllTraffic : NetworkTrafficMode.TcpOnly;
         }
     }
-
-    private static bool AdvancedActiveLocked(double now) => AdvancedWindow.Ready && AdvancedWindow.IsFresh(now);
 
     /// <summary>Feeds one cumulative per-program snapshot from the elevated ETW helper.</summary>
     public static void IngestAdvanced(IReadOnlyList<NetworkEtwCounter> counters)
@@ -86,6 +103,7 @@ public static class NetworkProcessMonitor
             {
                 var now = Clock.Elapsed.TotalSeconds;
                 AdvancedWindow.Ingest(counters, now);
+                PublishLocked();
             }
         }
         catch (Exception e)
@@ -97,7 +115,11 @@ public static class NetworkProcessMonitor
     /// <summary>Drops ETW rates so the unelevated TCP measurement takes over again immediately.</summary>
     public static void ResetAdvanced()
     {
-        lock (Gate) AdvancedWindow.Reset();
+        lock (Gate)
+        {
+            AdvancedWindow.Reset();
+            PublishLocked();
+        }
     }
 
     /// <summary>The busiest programs by combined download and upload.</summary>
@@ -106,28 +128,20 @@ public static class NetworkProcessMonitor
     /// <summary>Every program with live traffic, busiest first; empty until two samples exist.</summary>
     public static IReadOnlyList<NetworkProcessRate> AllPrograms()
     {
-        lock (Gate)
-        {
-            if (AdvancedActiveLocked(Clock.Elapsed.TotalSeconds))
-            {
-                var advanced = AdvancedWindow.Rates;
-                return advanced.Count == 0 ? [] : advanced.ToArray();
-            }
-            return _ranked.Count == 0 ? [] : _ranked.ToArray();
-        }
+        var state = _published;
+        var source = AdvancedActive(state, Clock.Elapsed.TotalSeconds) ? state.AdvancedRates : state.TcpRates;
+        return source.Count == 0 ? [] : source.ToArray();
     }
 
-    /// <summary>Readiness, top programs and active measurement mode from one locked read.</summary>
+    /// <summary>Readiness, top programs and active measurement mode from one consistent publish.</summary>
     public static NetworkProcessSnapshot Snapshot(int count = 3)
     {
         if (count <= 0) return new(false, [], NetworkTrafficMode.TcpOnly);
-        lock (Gate)
-        {
-            var advanced = AdvancedActiveLocked(Clock.Elapsed.TotalSeconds);
-            IReadOnlyList<NetworkProcessRate> source = advanced ? AdvancedWindow.Rates : _ranked;
-            var top = source.Count <= count ? source : source.Take(count).ToArray();
-            return new NetworkProcessSnapshot(advanced ? AdvancedWindow.Ready : _ready, top, advanced ? NetworkTrafficMode.AllTraffic : NetworkTrafficMode.TcpOnly);
-        }
+        var state = _published;
+        var advanced = AdvancedActive(state, Clock.Elapsed.TotalSeconds);
+        var source = advanced ? state.AdvancedRates : state.TcpRates;
+        var top = source.Count <= count ? source : source.Take(count).ToArray();
+        return new NetworkProcessSnapshot(advanced ? state.AdvancedReady : state.TcpReady, top, advanced ? NetworkTrafficMode.AllTraffic : NetworkTrafficMode.TcpOnly);
     }
 
     /// <summary>Drops cached baselines and rates, for example when monitoring stops.</summary>
@@ -144,6 +158,7 @@ public static class NetworkProcessMonitor
             _v4Established = false;
             _v6Established = false;
             _lastAt = 0;
+            PublishLocked();
         }
     }
 
@@ -153,7 +168,11 @@ public static class NetworkProcessMonitor
         if (Interlocked.Exchange(ref _sampling, 1) == 1) return;
         try
         {
-            lock (Gate) SampleLocked();
+            lock (Gate)
+            {
+                SampleLocked();
+                PublishLocked();
+            }
         }
         catch (Exception e)
         {

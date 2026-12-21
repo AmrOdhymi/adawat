@@ -254,6 +254,7 @@ public static class TaskbarMonitor
     internal static FrameworkElement? PreviewNetworkPanel()
     {
         SystemMonitor.Start();
+        FirewallStatusCache.Start();
         var started = !NetworkMonitor.IsRunning;
         if (started)
         {
@@ -261,6 +262,10 @@ public static class TaskbarMonitor
             NetworkMonitor.Start();
             // One baseline tick, then one delta tick so the panel shows live program rows.
             Snapshots.Pump(TimeSpan.FromSeconds(1.6));
+        }
+        else
+        {
+            Snapshots.Pump(TimeSpan.FromMilliseconds(300));
         }
         var view = new TaskbarMonitorView { Height = BarHeight };
         view.Configure();

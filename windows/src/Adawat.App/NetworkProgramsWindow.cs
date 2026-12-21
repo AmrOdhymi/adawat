@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Adawat.Core;
@@ -17,6 +19,17 @@ public static class NetworkProgramsWindow
 {
     private static ToolWindow? _open;
     private const double FirewallColumnWidth = 136;
+    private const double MenuColumnWidth = 30;
+
+    private sealed class ProgramRow
+    {
+        public required string Key { get; init; }
+        public required Border Root { get; init; }
+        public required TextBlock Down { get; init; }
+        public required TextBlock Up { get; init; }
+        public ComboBox? Picker { get; init; }
+        public NetworkProgramInfo Program { get; set; } = null!;
+    }
 
     public static void Present()
     {
@@ -51,12 +64,14 @@ public static class NetworkProgramsWindow
         var blockingEnabled = false;
         var allBlocked = false;
         var lastUpdated = DateTime.MinValue;
-        var lastSignature = "";
+        var lastStateSignature = "";
+        var lastRowSetSignature = "";
         var stateVersion = 0;
         var rates = new Dictionary<string, NetworkProcessRate>(StringComparer.OrdinalIgnoreCase);
-        var rows = new Dictionary<string, Border>(StringComparer.OrdinalIgnoreCase);
-        var rateRows = new List<(NetworkProgramInfo Program, TextBlock Down, TextBlock Up)>();
+        var rows = new Dictionary<string, ProgramRow>(StringComparer.OrdinalIgnoreCase);
+        var rowEntries = new List<ProgramRow>();
         var order = new List<string>();
+        ContextMenu? openMenu = null;
 
         var summary = UI.Text("Scanning network connections...", 14, FontWeights.SemiBold, Theme.Ink);
         var updated = UI.Caption("Starting...");
@@ -184,20 +199,16 @@ public static class NetworkProgramsWindow
         // ---- List header ----------------------------------------------------
         var listHeader = new Grid { Margin = new Thickness(12, 12, 12, 6) };
         listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
-        listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
-        listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
+        listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(FirewallColumnWidth) });
-        var programHeader = UI.Text("PROGRAM", 10.5, FontWeights.SemiBold, Theme.Muted);
+        listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(MenuColumnWidth) });
+        var programHeader = UI.Text("PROGRAM & TRAFFIC", 10.5, FontWeights.SemiBold, Theme.Muted);
         programHeader.Margin = new Thickness(10, 0, 0, 0);
-        var connectionHeader = UI.Text("CONNECTIONS & TRAFFIC", 10.5, FontWeights.SemiBold, Theme.Muted);
-        connectionHeader.Margin = new Thickness(10, 0, 0, 0);
         var firewallHeader = UI.Text("FIREWALL", 10.5, FontWeights.SemiBold, Theme.Muted);
         firewallHeader.HorizontalAlignment = HorizontalAlignment.Center;
         Grid.SetColumn(programHeader, 1);
-        Grid.SetColumn(connectionHeader, 2);
-        Grid.SetColumn(firewallHeader, 3);
+        Grid.SetColumn(firewallHeader, 2);
         listHeader.Children.Add(programHeader);
-        listHeader.Children.Add(connectionHeader);
         listHeader.Children.Add(firewallHeader);
 
         var listPanel = new StackPanel();
@@ -357,7 +368,7 @@ public static class NetworkProgramsWindow
             return string.Join("  ·  ", parts);
         }
 
-        string DescribeEndpoints(NetworkProgramInfo program)
+        string DescribeEndpoints(NetworkProgramInfo program, int limit = 8)
         {
             if (program.Connections.Count == 0) return "";
             var items = new List<string>();
@@ -370,17 +381,9 @@ public static class NetworkProgramsWindow
                         : connection.RemoteDisplay;
                 if (!items.Contains(item, StringComparer.OrdinalIgnoreCase)) items.Add(item);
             }
-            const int limit = 3;
             var text = string.Join("  ·  ", items.Take(limit));
             if (items.Count > limit) text += $"  +{items.Count - limit} more";
             return text;
-        }
-
-        string EndpointTooltip(NetworkProgramInfo program)
-        {
-            if (program.Connections.Count == 0) return "";
-            return string.Join("\n", program.Connections.Take(30).Select(c =>
-                $"{c.Protocol} {c.State}  {c.LocalDisplay} -> {c.RemoteDisplay}  (PID {c.ProcessId})"));
         }
 
         BlockMode ModeOf(NetworkProgramInfo program)
@@ -417,7 +420,100 @@ public static class NetworkProgramsWindow
             }.Radius("Theme.RadiusCard");
         }
 
-        Border BuildRow(NetworkProgramInfo program, out TextBlock downText, out TextBlock upText)
+        void OpenLocation(NetworkProgramInfo program)
+        {
+            if (closed || string.IsNullOrWhiteSpace(program.Path)) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{program.Path}\"") { UseShellExecute = true });
+            }
+            catch (Exception e)
+            {
+                if (!closed) SetStatus($"Could not open the program location: {e.Message}", Theme.Danger);
+            }
+        }
+
+        void OpenProperties(NetworkProgramInfo program)
+        {
+            if (closed || string.IsNullOrWhiteSpace(program.Path)) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo(program.Path) { UseShellExecute = true, Verb = "properties" });
+            }
+            catch (Exception e)
+            {
+                if (!closed) SetStatus($"Could not open the program properties: {e.Message}", Theme.Danger);
+            }
+        }
+
+        ContextMenu BuildRowMenu(NetworkProgramInfo program)
+        {
+            var menu = UI.Menu();
+            var details = new StackPanel { Width = 330 };
+            var heading = UI.Text(program.Name, 12.5, FontWeights.SemiBold, Theme.Ink);
+            heading.TextTrimming = TextTrimming.CharacterEllipsis;
+            details.Children.Add(heading);
+            var path = string.IsNullOrWhiteSpace(program.Path)
+                ? "Executable path unavailable (protected process)"
+                : program.Path;
+            var pathText = UI.Text(path, 10.5, color: Theme.Muted, wrap: true);
+            pathText.Margin = new Thickness(0, 3, 0, 0);
+            details.Children.Add(pathText);
+            var counts = UI.Text(DescribeCounts(program), 11, color: Theme.Muted, wrap: true);
+            counts.Margin = new Thickness(0, 4, 0, 0);
+            details.Children.Add(counts);
+            var endpoints = DescribeEndpoints(program);
+            if (!string.IsNullOrEmpty(endpoints))
+            {
+                var endpointText = UI.Text(endpoints, 11, FontWeights.Medium, Theme.Ink, wrap: true);
+                endpointText.Margin = new Thickness(0, 4, 0, 0);
+                details.Children.Add(endpointText);
+            }
+            else if (program.CanBlock && ModeOf(program) != BlockMode.Allowed)
+            {
+                var state = UI.Text(blockingEnabled
+                    ? "No live endpoints now; the Windows Firewall block stays in place."
+                    : "No live endpoints now; block rules are paused.", 11, color: Theme.Muted, wrap: true);
+                state.Margin = new Thickness(0, 4, 0, 0);
+                details.Children.Add(state);
+            }
+            menu.Items.Add(new MenuItem { Header = details, IsHitTestVisible = false, Focusable = false });
+            menu.Items.Add(UI.Separator());
+
+            var hasPath = !string.IsNullOrWhiteSpace(program.Path);
+            var exists = hasPath && (File.Exists(program.Path) || Directory.Exists(program.Path));
+            var missingTip = exists
+                ? null
+                : hasPath
+                    ? "The executable file is no longer at this path."
+                    : "Windows did not provide the executable path.";
+            var location = UI.MenuEntry("Open file location", () => OpenLocation(program), "\uE838", enabled: exists);
+            location.ToolTip = missingTip;
+            ToolTipService.SetShowOnDisabled(location, true);
+            menu.Items.Add(location);
+            var properties = UI.MenuEntry("Properties", () => OpenProperties(program), "\uE713", enabled: exists);
+            properties.ToolTip = missingTip;
+            ToolTipService.SetShowOnDisabled(properties, true);
+            menu.Items.Add(properties);
+            return menu;
+        }
+
+        void OpenRowMenu(ProgramRow entry, FrameworkElement target, bool fromMouse)
+        {
+            if (closed) return;
+            openMenu?.IsOpen = false;
+            var menu = BuildRowMenu(entry.Program);
+            openMenu = menu;
+            menu.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(openMenu, menu)) openMenu = null;
+            };
+            menu.PlacementTarget = target;
+            menu.Placement = fromMouse ? PlacementMode.MousePoint : PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        ProgramRow BuildRow(NetworkProgramInfo program)
         {
             var mode = ModeOf(program);
             var isBlocked = mode != BlockMode.Allowed;
@@ -468,41 +564,10 @@ public static class NetworkProgramsWindow
                 nameRow.Children.Add(badge);
             }
 
-            var pathText = UI.Text(
-                string.IsNullOrWhiteSpace(program.Path) ? "Executable path unavailable (protected process)" : program.Path,
-                10.5, color: Theme.Muted);
-            pathText.TextTrimming = TextTrimming.CharacterEllipsis;
-            pathText.ToolTip = string.IsNullOrWhiteSpace(program.Path) ? null : program.Path;
-            pathText.Margin = new Thickness(0, 2, 0, 0);
-
-            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 10, 0) };
-            info.Children.Add(nameRow);
-            info.Children.Add(pathText);
-
-            var activity = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 10, 0) };
-            activity.Children.Add(UI.Text(DescribeCounts(program), 11.5, color: Theme.Muted));
-            var endpoints = DescribeEndpoints(program);
-            if (!string.IsNullOrEmpty(endpoints))
-            {
-                var endpointText = UI.Text(endpoints, 11.5, FontWeights.Medium, Theme.Ink);
-                endpointText.TextTrimming = TextTrimming.CharacterEllipsis;
-                endpointText.Margin = new Thickness(0, 3, 0, 0);
-                endpointText.ToolTip = EndpointTooltip(program);
-                activity.Children.Add(endpointText);
-            }
-            else if (isBlocked)
-            {
-                var none = UI.Caption(activeBlock
-                    ? "No live endpoints now; the Windows Firewall block stays in place."
-                    : "No live endpoints now; block rules are paused.");
-                none.Margin = new Thickness(0, 2, 0, 0);
-                activity.Children.Add(none);
-            }
-
-            // Live per-program rates measured from TCP extended statistics; UDP is only in adapter totals.
-            downText = UI.Text("—", 11.5, FontWeights.SemiBold, Theme.Muted);
-            upText = UI.Text("—", 11.5, FontWeights.SemiBold, Theme.Muted);
-            var rateRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+            // Live per-program rates; connection details and executable path live in the row menu.
+            var downText = UI.Text("—", 11.5, FontWeights.SemiBold, Theme.Muted);
+            var upText = UI.Text("—", 11.5, FontWeights.SemiBold, Theme.Muted);
+            var rateRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 0) };
             rateRow.Children.Add(UI.Icon("\uE896", 10.5, Theme.Muted));
             downText.Margin = new Thickness(4, 0, 12, 0);
             rateRow.Children.Add(downText);
@@ -512,8 +577,13 @@ public static class NetworkProgramsWindow
             rateRow.ToolTip = NetworkProcessMonitor.Mode == NetworkTrafficMode.AllTraffic
                 ? "Live download and upload for this program (TCP + UDP, advanced mode)."
                 : "Live download and upload for this program (TCP connections only; turn on Advanced mode for UDP).";
-            activity.Children.Add(rateRow);
 
+            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 10, 0) };
+            info.Children.Add(nameRow);
+            info.Children.Add(rateRow);
+
+            ProgramRow? entry = null;
+            ComboBox? picker = null;
             var action = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             if (program.CanBlock)
             {
@@ -524,10 +594,10 @@ public static class NetworkProgramsWindow
                     (BlockMode.Inbound, "Block inbound"),
                     (BlockMode.Both, "Block both"),
                 };
-                var picker = UI.Picker(options, mode, next =>
+                picker = UI.Picker(options, mode, next =>
                     window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
                     {
-                        _ = SetModeAsync(program, next);
+                        if (!closed && entry is not null) _ = SetModeAsync(entry.Program, next);
                     })));
                 picker.MinWidth = 126;
                 picker.Width = 132;
@@ -538,21 +608,6 @@ public static class NetworkProgramsWindow
                     ? "Allow all connections first to change per-program blocking"
                     : "Allowed: no Adawat block rules. Block outbound: stops traffic this program sends and resets its existing IPv4 TCP connections. Block inbound: stops other computers opening new connections to it. Block both: outbound and inbound rules. Applies to every running instance.";
                 action.Children.Add(picker);
-                var note = UI.Caption(mode == BlockMode.Allowed
-                    ? allBlocked
-                        ? "Blocked by Block all"
-                        : program.HasActiveConnection ? "Active connection" : "Allowed"
-                    : activeBlock
-                        ? mode switch
-                        {
-                            BlockMode.Outbound => "Outbound rules active",
-                            BlockMode.Inbound => "Inbound rules active",
-                            _ => "Rules active",
-                        }
-                        : "Rules paused");
-                note.HorizontalAlignment = HorizontalAlignment.Center;
-                note.Margin = new Thickness(0, 3, 0, 0);
-                action.Children.Add(note);
             }
             else
             {
@@ -562,34 +617,62 @@ public static class NetworkProgramsWindow
                 action.Children.Add(unavailable);
             }
 
+            Button? menuButton = null;
+            menuButton = UI.IconButton("\uE712", () =>
+            {
+                if (entry is not null && menuButton is not null) OpenRowMenu(entry, menuButton, fromMouse: false);
+            }, "Program details, file location and properties", 26);
+            menuButton.HorizontalAlignment = HorizontalAlignment.Center;
+            menuButton.VerticalAlignment = VerticalAlignment.Center;
+            menuButton.Margin = new Thickness(0);
+
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(FirewallColumnWidth) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(MenuColumnWidth) });
             grid.Children.Add(tile);
             Grid.SetColumn(info, 1);
             grid.Children.Add(info);
-            Grid.SetColumn(activity, 2);
-            grid.Children.Add(activity);
-            Grid.SetColumn(action, 3);
+            Grid.SetColumn(action, 2);
             grid.Children.Add(action);
+            Grid.SetColumn(menuButton, 3);
+            grid.Children.Add(menuButton);
 
-            return new Border
+            var root = new Border
             {
                 Background = activeBlock ? Theme.DangerSoft : Theme.Surface2,
-                Padding = new Thickness(12, 10, 12, 10),
+                Padding = new Thickness(12, 8, 8, 8),
                 Margin = new Thickness(0, 0, 0, 6),
                 Child = grid,
             }.Radius("Theme.RadiusCard");
+            entry = new ProgramRow
+            {
+                Key = RowKey(program),
+                Root = root,
+                Down = downText,
+                Up = upText,
+                Picker = picker,
+                Program = program,
+            };
+            root.MouseRightButtonUp += (_, e) =>
+            {
+                if (entry is not null) OpenRowMenu(entry, root, fromMouse: true);
+                e.Handled = true;
+            };
+            return entry;
         }
 
-        string Signature() =>
-            $"{busy}\n{granting}\n{blockingEnabled}\n{allBlocked}\n{readable}\n{NetworkProcessMonitor.Mode}\n{NetworkEtwClient.Enabled}\n" +
-            string.Join("\n", all.Select(p => $"{p.Path}|{p.Name}|{string.Join(",", p.ProcessIds)}|" +
-                string.Join(";", p.Connections.Select(c => $"{c.Protocol},{c.LocalAddress},{c.LocalPort},{c.RemoteAddress},{c.RemotePort},{c.State},{c.ProcessId}")))) +
-            "\n" + string.Join("\n", modes.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => $"{p.Key}={p.Value}")) +
+        // Row visuals only react to program identity and firewall/helper state. Connection churn
+        // changes rates and ordering, never the card structure, so refresh does not rebuild controls.
+        string StateSignature() =>
+            $"{busy}\n{granting}\n{blockingEnabled}\n{allBlocked}\n{readable}\n{NetworkProcessMonitor.Mode}\n{NetworkEtwClient.Enabled}\n{advancedBusy}\n" +
+            string.Join("\n", modes.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => $"{p.Key}={p.Value}")) +
             "\n" + string.Join("\n", blocked.OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
+
+        string RowSetSignature() => string.Join("\n", all
+            .OrderBy(p => RowKey(p), StringComparer.OrdinalIgnoreCase)
+            .Select(p => $"{RowKey(p)}|{p.Name}|{p.Path}|{p.CanBlock}"));
 
         string RowKey(NetworkProgramInfo program) => string.IsNullOrWhiteSpace(program.Path)
             ? "pid:" + (program.ProcessIds.Count > 0 ? program.ProcessIds[0].ToString() : "?")
@@ -609,72 +692,141 @@ public static class NetworkProgramsWindow
         void SetRateText(NetworkProgramInfo program, TextBlock down, TextBlock up)
         {
             var settings = Settings.Current;
+            string downValue;
+            string upValue;
+            Brush downBrush;
+            Brush upBrush;
             if (!string.IsNullOrWhiteSpace(program.Path) && rates.TryGetValue(program.Path, out var rate))
             {
-                down.Text = NetworkFormat.Rate(rate.Down, settings.TaskbarRateUnit, settings.TaskbarByteBase);
-                up.Text = NetworkFormat.Rate(rate.Up, settings.TaskbarRateUnit, settings.TaskbarByteBase);
-                down.Foreground = rate.Down > 0 ? Theme.Accent : Theme.Muted;
-                up.Foreground = rate.Up > 0 ? Theme.Accent2 : Theme.Muted;
-                return;
+                downValue = NetworkFormat.Rate(rate.Down, settings.TaskbarRateUnit, settings.TaskbarByteBase);
+                upValue = NetworkFormat.Rate(rate.Up, settings.TaskbarRateUnit, settings.TaskbarByteBase);
+                downBrush = rate.Down > 0 ? Theme.Accent : Theme.Muted;
+                upBrush = rate.Up > 0 ? Theme.Accent2 : Theme.Muted;
             }
-            var measured = NetworkProcessMonitor.IsReady && !string.IsNullOrWhiteSpace(program.Path);
-            var zero = measured ? NetworkFormat.Rate(0, settings.TaskbarRateUnit, settings.TaskbarByteBase) : "—";
-            down.Text = zero;
-            up.Text = zero;
-            down.Foreground = Theme.Muted;
-            up.Foreground = Theme.Muted;
+            else
+            {
+                var measured = NetworkProcessMonitor.IsReady && !string.IsNullOrWhiteSpace(program.Path);
+                var zero = measured ? NetworkFormat.Rate(0, settings.TaskbarRateUnit, settings.TaskbarByteBase) : "—";
+                downValue = zero;
+                upValue = zero;
+                downBrush = Theme.Muted;
+                upBrush = Theme.Muted;
+            }
+            // Setting unchanged dependency properties every two seconds causes needless layout work.
+            if (!string.Equals(down.Text, downValue, StringComparison.Ordinal)) down.Text = downValue;
+            if (!string.Equals(up.Text, upValue, StringComparison.Ordinal)) up.Text = upValue;
+            if (!ReferenceEquals(down.Foreground, downBrush)) down.Foreground = downBrush;
+            if (!ReferenceEquals(up.Foreground, upBrush)) up.Foreground = upBrush;
         }
 
         void UpdateRates()
         {
             if (closed) return;
-            foreach (var (program, down, up) in rateRows) SetRateText(program, down, up);
-            var visible = all.Count(p => p.Connections.Count > 0 || (p.CanBlock && blocked.Contains(p.Path)));
-            if (visible == 0) return;
+            foreach (var entry in rowEntries)
+                SetRateText(entry.Program, entry.Down, entry.Up);
+            if (rowEntries.Count == 0) return;
             var desired = SortPrograms().Select(RowKey).ToList();
             if (desired.SequenceEqual(order, StringComparer.OrdinalIgnoreCase)) return;
-            var offset = scroll.VerticalOffset;
-            listPanel.Children.Clear();
-            foreach (var key in desired)
-                if (rows.TryGetValue(key, out var row)) listPanel.Children.Add(row);
+            // Reorder the existing cards in place so open drop-downs and icons survive rate changes.
+            for (var i = 0; i < desired.Count; i++)
+            {
+                if (!rows.TryGetValue(desired[i], out var row)) continue;
+                var current = listPanel.Children.IndexOf(row.Root);
+                if (current == i) continue;
+                if (current >= 0) listPanel.Children.RemoveAt(current);
+                listPanel.Children.Insert(Math.Min(i, listPanel.Children.Count), row.Root);
+            }
             order.Clear();
             order.AddRange(desired);
-            if (offset > 0)
-            {
-                window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
-                {
-                    if (!closed) scroll.ScrollToVerticalOffset(offset);
-                }));
-            }
+            rowEntries.Clear();
+            foreach (var key in order)
+                if (rows.TryGetValue(key, out var entry)) rowEntries.Add(entry);
         }
 
         void Rebuild(bool force = false)
         {
             if (closed) return;
-            var signature = Signature();
-            if (!force && signature == lastSignature) return;
-            lastSignature = signature;
+            var stateSignature = StateSignature();
+            var rowSetSignature = RowSetSignature();
+            var stateChanged = force || stateSignature != lastStateSignature;
+            var setChanged = rowSetSignature != lastRowSetSignature;
+            if (!stateChanged && !setChanged)
+            {
+                // Refresh the program objects behind existing cards so their context menus show current data.
+                var fresh = new Dictionary<string, NetworkProgramInfo>(StringComparer.OrdinalIgnoreCase);
+                foreach (var program in all) fresh[RowKey(program)] = program;
+                foreach (var entry in rowEntries)
+                    if (fresh.TryGetValue(entry.Key, out var program)) entry.Program = program;
+                return;
+            }
+            lastStateSignature = stateSignature;
+            lastRowSetSignature = rowSetSignature;
             var offset = scroll.VerticalOffset;
-            listPanel.Children.Clear();
-            rows.Clear();
-            rateRows.Clear();
-            order.Clear();
-
             var visible = SortPrograms().ToList();
+
             if (visible.Count == 0)
             {
+                listPanel.Children.Clear();
+                rows.Clear();
+                rowEntries.Clear();
+                order.Clear();
                 listPanel.Children.Add(EmptyCard("No programs have network connections right now."));
+                return;
+            }
+
+            if (stateChanged)
+            {
+                listPanel.Children.Clear();
+                rows.Clear();
+                rowEntries.Clear();
+                order.Clear();
+                foreach (var program in visible)
+                {
+                    var row = BuildRow(program);
+                    rows[row.Key] = row;
+                    rowEntries.Add(row);
+                    order.Add(row.Key);
+                    SetRateText(program, row.Down, row.Up);
+                    listPanel.Children.Add(row.Root);
+                }
             }
             else
             {
+                // Only the set of programs changed: keep existing cards and their pickers alive and
+                // add, remove or reposition just what changed.
+                var visibleByKey = new Dictionary<string, NetworkProgramInfo>(StringComparer.OrdinalIgnoreCase);
+                foreach (var program in visible) visibleByKey[RowKey(program)] = program;
+                foreach (var stale in rows.Keys.Where(key => !visibleByKey.ContainsKey(key)).ToList())
+                    rows.Remove(stale);
                 foreach (var program in visible)
                 {
-                    var row = BuildRow(program, out var down, out var up);
-                    rows[RowKey(program)] = row;
-                    rateRows.Add((program, down, up));
-                    order.Add(RowKey(program));
-                    SetRateText(program, down, up);
-                    listPanel.Children.Add(row);
+                    var key = RowKey(program);
+                    if (rows.TryGetValue(key, out var existing))
+                        existing.Program = program;
+                    else
+                        rows[key] = BuildRow(program);
+                }
+                rowEntries.Clear();
+                order.Clear();
+                var desiredRoots = new List<UIElement>(visible.Count);
+                foreach (var program in visible)
+                {
+                    var row = rows[RowKey(program)];
+                    rowEntries.Add(row);
+                    order.Add(row.Key);
+                    SetRateText(row.Program, row.Down, row.Up);
+                    desiredRoots.Add(row.Root);
+                }
+                for (var i = listPanel.Children.Count - 1; i >= 0; i--)
+                    if (!desiredRoots.Contains(listPanel.Children[i]))
+                        listPanel.Children.RemoveAt(i);
+                for (var i = 0; i < desiredRoots.Count; i++)
+                {
+                    var child = desiredRoots[i];
+                    var current = listPanel.Children.IndexOf(child);
+                    if (current == i) continue;
+                    if (current >= 0) listPanel.Children.RemoveAt(current);
+                    listPanel.Children.Insert(Math.Min(i, listPanel.Children.Count), child);
                 }
             }
 
@@ -698,6 +850,7 @@ public static class NetworkProgramsWindow
                 .Where(p => p.Connections.Count > 0 || (p.CanBlock && blocked.Contains(p.Path)))
                 .ToList();
             all = NetworkProgramScanner.MergeBlocked(all, blocked).ToList();
+            FirewallStatusCache.Refresh();
         }
 
         async Task LoadAsync(bool manual)
@@ -710,6 +863,7 @@ public static class NetworkProgramsWindow
             {
                 var snapshot = await Task.Run(() =>
                 {
+                    // Off the UI thread; a concurrent monitor sample is skipped by the sampler guard.
                     NetworkProcessMonitor.Sample();
                     var programs = NetworkProgramScanner.Snapshot();
                     var state = FirewallManager.ReadState();
@@ -780,6 +934,7 @@ public static class NetworkProgramsWindow
                 return false;
             }
             granting = false;
+            FirewallStatusCache.Refresh();
             if (ok)
             {
                 if (!advanced)

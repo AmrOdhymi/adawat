@@ -52,6 +52,7 @@ internal static class FirewallClient
             Log.Write(ok
                 ? "firewall: helper ready"
                 : $"firewall: helper not ready: {_lastError}");
+            FirewallStatusCache.Refresh();
             return ok;
         }
         finally
@@ -64,7 +65,11 @@ internal static class FirewallClient
     public static async Task<FirewallResponse> ApplyAsync(FirewallRequest request)
     {
         if (FirewallManager.IsElevated())
-            return await Task.Run(() => FirewallManager.Execute(request)).ConfigureAwait(false);
+        {
+            var direct = await Task.Run(() => FirewallManager.Execute(request)).ConfigureAwait(false);
+            FirewallStatusCache.Refresh();
+            return direct;
+        }
 
         await Gate.WaitAsync().ConfigureAwait(false);
         try
@@ -105,6 +110,7 @@ internal static class FirewallClient
         finally
         {
             Gate.Release();
+            FirewallStatusCache.Refresh();
         }
     }
 

@@ -372,6 +372,7 @@ public sealed class AdawatApp : Application
         SharedWheel = null;
         Step("global hotkeys", GlobalHotkeys.Stop);
         Step("network monitor", NetworkMonitor.Stop);
+        Step("firewall status", FirewallStatusCache.Stop);
         Step("storage monitor", StorageMonitor.Stop);
         Step("system monitor", SystemMonitor.Stop);
         Step("advanced traffic", NetworkEtwClient.Shutdown);

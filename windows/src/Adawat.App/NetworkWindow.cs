@@ -293,7 +293,6 @@ public static class NetworkWindow
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 0, 8, 0),
         };
         window.Leading(UI.Button("Refresh", RefreshAll));
-        window.Leading(UI.Button("Network Programs", NetworkProgramsWindow.Present, icon: "\uE774"));
         window.Trailing(UI.Button("Close", window.CloseOnce, primary: true));
 
         var ticks = 0;
