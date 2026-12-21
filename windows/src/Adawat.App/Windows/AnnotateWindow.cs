@@ -276,7 +276,7 @@ public sealed class AnnotationCanvas : FrameworkElement
 /// <summary>Annotate: tools, colours, a text box for text marks, undo and delete; the saved copy has the marks burned in.</summary>
 public static class AnnotateWindow
 {
-    private static readonly (AnnotationTool Tool, string Glyph, string Title, string Hint)[] Tools =
+    internal static readonly (AnnotationTool Tool, string Glyph, string Title, string Hint)[] Tools =
     [
         (AnnotationTool.Arrow, "", "Arrow", "Drag from the tail toward the arrowhead. Drag an annotation to move it."),
         (AnnotationTool.Highlight, "", "Highlight", "Drag over the image to highlight."),
@@ -289,7 +289,7 @@ public static class AnnotateWindow
         (AnnotationTool.Image, "", "Image", "Paste an image with Ctrl+V or choose one. Drag it to move."),
     ];
 
-    private static readonly Color[] Palette =
+    internal static readonly Color[] Palette =
     [
         Color.FromRgb(0xED, 0x42, 0x36), Color.FromRgb(0xFF, 0x52, 0x00), Color.FromRgb(0xFF, 0xCC, 0x1A), Color.FromRgb(0x33, 0xB8, 0x59),
         Color.FromRgb(0x29, 0x78, 0xF5), Colors.White, Color.FromRgb(0x14, 0x14, 0x14),

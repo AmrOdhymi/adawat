@@ -8,6 +8,9 @@ public static class Catalog
     public static void RegisterAll()
     {
         // Images
+        // One window for Adjust, Annotate, Redact, Crop and Background; the single-purpose
+        // windows stay registered for multi-file crop/frame and older callers.
+        ToolWindows.Register("image-editor", ImageEditorWindow.Make);
         ToolWindows.Register("compress", CompressWindow.Make);
         ToolWindows.Register("metadata", MetadataWindow.Make);
         ToolWindows.Register("edit", EditPhotoWindow.Make);

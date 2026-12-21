@@ -146,12 +146,14 @@ public static class Catalog
             ops.Add(Tool("image.metadata", "Edit Metadata", "Metadata", Icons.Metadata, ImageOps.RemoveMetadata, single ? "metadata" : null));
             if (single)
             {
-                ops.Add(Tool("image.edit", "Edit Photo", "Edit", Icons.Edit, NeedsWindow, "edit"));
-                ops.Add(Tool("image.annotate", "Annotate", null, Icons.Annotate, NeedsWindow, "annotate"));
+                // One petal for the editors; Rotate stays a one-click action of its own.
+                ops.Add(Tool("image.edit", "Edit Image", "Edit", Icons.Edit, NeedsWindow, "image-editor"));
             }
-            ops.Add(Tool("image.frame", "Add Background", "Add BG", Icons.Background, (f, c) => Frames.Apply(f, new FrameOptions(), c), "frame"));
-            ops.Add(Tool("image.crop", "Crop", null, Icons.Crop, ImageOps.SquareCrop, "crop"));
-            if (single) ops.Add(Tool("image.redact", "Redact", null, Icons.Redact, NeedsWindow, "redact"));
+            else
+            {
+                ops.Add(Tool("image.frame", "Add Background", "Add BG", Icons.Background, (f, c) => Frames.Apply(f, new FrameOptions(), c), "frame"));
+                ops.Add(Tool("image.crop", "Crop", null, Icons.Crop, ImageOps.SquareCrop, "crop"));
+            }
             ops.Add(Tool("image.rotate", "Rotate", null, Icons.Rotate, ImageOps.Rotate));
             ops.Add(Tool("image.ocr", "Copy Text", "Text", Icons.Text, ImageOps.ExtractText));
             ops.Add(Tool("image.qr", "Read QR Code", "QR Code", Icons.Qr, ImageOps.ReadQrCodes, producesFiles: false));

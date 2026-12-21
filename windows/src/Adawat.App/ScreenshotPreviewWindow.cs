@@ -189,11 +189,8 @@ public sealed class ScreenshotPreviewWindow : Window
             button.ToolTip = L10n.T($"Open {label} on this screenshot");
             toolsPanel.Children.Add(button);
         }
-        AddTool("Edit Photo", Catalog.Icons.Edit, "edit");
-        AddTool("Annotate", Catalog.Icons.Annotate, "annotate");
-        AddTool("Crop", Catalog.Icons.Crop, "crop");
-        AddTool("Add Background", Catalog.Icons.Background, "frame");
-        AddTool("Redact", Catalog.Icons.Redact, "redact");
+        // One entry point for the editors; Compress and Metadata stay one click away.
+        AddTool("Edit Image", Catalog.Icons.Edit, "image-editor");
         AddTool("Compress", Catalog.Icons.Compress, "compress");
         AddTool("Edit Metadata", Catalog.Icons.Metadata, "metadata");
         stack.Children.Add(toolsPanel);

@@ -242,6 +242,7 @@ adawat/
       │     ├─ AudioWindows.cs
       │     ├─ CompressWindow.cs
       │     ├─ Editors.cs
+      │     ├─ ImageEditorWindow.cs
       │     ├─ ImageWindows.cs
       │     ├─ MediaKit.cs
       │     ├─ PdfWindows.cs
@@ -463,7 +464,7 @@ adawat/
 | `MarkdownViewer.cs` | عارض Markdown أصلي وتصدير. |
 | `KeyboardTypoFixer.cs` | تحويل نص مكتوب بتخطيط لوحة مفاتيح خاطئ (عربي/إنجليزي). |
 | `ScreenCapture.cs` | التقاط الشاشة الكاملة/منطقة مخصّصة (Snipping) وحفظ/نسخ/فتح في المحرر، وحفظ نسخة PNG مؤقتة لفتح أدوات الصور الداخلية. |
-| `ScreenshotPreviewWindow.cs` | معاينة اللقطة مع خيارات الحفظ/النسخ/التحرير الخارجي، وأزرار أدوات الصور الداخلية (Edit Photo/Annotate/Crop/Add Background/Redact/Compress/Edit Metadata). |
+| `ScreenshotPreviewWindow.cs` | معاينة اللقطة مع خيارات الحفظ/النسخ/التحرير الخارجي، وزر Edit Image (يفتح المحرر الموحد) مع Compress وEdit Metadata على نسخة مؤقتة. |
 | `ScreenTextExtractor.cs` | OCR عبر WinRT مع تصحيح ترتيب الكلمات العربية واختيار لغة. |
 | `TextOverlayWindow.cs` | طبقة شفافة فوق الشاشة تعرض مناطق النص المكتشفة وتنسخ عند النقر. |
 | `QrScanner.cs` | قص منطقة من الشاشة وقراءة QR منها. |
@@ -480,8 +481,9 @@ adawat/
 
 | الملف | المسؤولية |
 |---|---|
-| `Catalog.cs` | تسجيل كل نافذة باسم العملية (`compress`, `crop`, `trim`, `qr`…). |
+| `Catalog.cs` | تسجيل كل نافذة باسم العملية (`image-editor`, `compress`, `crop`, `trim`, `qr`…). |
 | `CompressWindow.cs` | خيارات الضغط: Preset/حجم مستهدف/نسبة/أبعاد قصوى ومعاينة الحجم المتوقع. |
+| `ImageEditorWindow.cs` | المحرر الموحد («Edit Image»): خمسة تبويبات Adjust/Annotate/Redact/Crop/Background بمعاينة لكل مرحلة، وزر Save Copy واحد يحفظ بالترتيب: تعديلات ← تعتيم ← تعليقات ← قص ← خلفية. |
 | `ImageWindows.cs` | نوافذ القص، الإطار/الخلفية، الكولاج، التعتيم، تحرير الصور، والبيانات الوصفية. |
 | `AnnotateWindow.cs` | محرر التعليقات: سهم، تمييز، نص، مستطيل، بيضاوي، رسم، Callout، مكبّر، صورة. |
 | `Editors.cs` | عناصر تحرير الصور المشتركة: `PictureStage`, `CropEditor`, `BoxEditor`. |
@@ -652,13 +654,17 @@ Adawat.exe --snapshot-window <name> <out.png> [files…]
 Adawat.exe --snapshot-wheel <convert|tools|actions> <out.png> <files…> [hovered]
 ```
 
-تُستخدم لتصيير النوافذ إلى PNG دون عرضها، وهي مفيدة في CI/التوثيق.
+تُستخدم لتصيير النوافذ إلى PNG دون عرضها، وهي مفيدة في CI/التوثيق. وللمحرر الموحد أسماء لقطات إضافية: `image-editor-annotate` و`image-editor-redact` و`image-editor-crop` و`image-editor-background` (و`image-editor` للتبويب Adjust).
 
-### 7.5 معرّفات العمليات
+### 7.5 محرر الصور الموحد
+
+نافذة `image-editor` («Edit Image») تجمع تبويبات Adjust وAnnotate وRedact وCrop وBackground في نافذة واحدة بزر Save Copy واحد. كل تبويب يعرض معاينة لمرحلته، ويعرض تبويب Redact تعديلات Adjust وصناديق التعتيم مع طبقة تعليقات Annotate فوقها، والحفظ ينفّذ على الصورة كاملة الحجم بالترتيب: التعديلات ← التعتيم (ويزيل EXIF/XMP/IPTC) ← التعليقات ← القص ← الخلفية، والإحداثيات نسبية (0…1) من الصورة الأصلية. تُحمَّل المعاينة على خيط خلفي بعد ظهور النافذة («Opening image…») ويُعطَّل Save Copy حتى الجهوزية كي لا تتجمد الواجهة مع الصور الكبيرة. بقيت نوافذ `edit`/`annotate`/`redact`/`crop`/`frame` مسجلة للتوافق، وتُستخدم `crop`/`frame` لعدة صور.
+
+### 7.6 معرّفات العمليات
 
 | المجال | أمثلة المعرّفات |
 |---|---|
-| الصور | `image.png`, `image.jpg`, `image.webp`, `image.pdf`, `image.compress`, `image.crop`, `image.rotate`, `image.ocr`, `image.qr`, `image.collage` |
+| الصور | `image.png`, `image.jpg`, `image.webp`, `image.pdf`, `image.compress`, `image.metadata`, `image.edit` (المحرر الموحد لصورة واحدة), `image.crop`, `image.frame` (لعدة صور), `image.rotate`, `image.ocr`, `image.qr`, `image.collage` |
 | PDF | `pdf.docx`, `pdf.pptx`, `pdf.epub`, `pdf.md`, `pdf.png`, `pdf.jpg`, `pdf.txt`, `pdf.xlsx`, `pdf.compress`, `pdf.merge`, `pdf.split`, `pdf.organize` |
 | الفيديو | `video.mp4`, `media.mp4`, `video.trim`, `video.crop`, `video.speed`, `video.frames`, `video.split`, `video.redact`, `video.join`, `video.mute`, `video.normalize` |
 | الصوت | `media.mp3`, `audio.compress`, `audio.visualizer`, `audio.channels`, `audio.bleep`, `audio.silence`, `audio.mono` |
@@ -942,7 +948,7 @@ Screenshot
   → ScreenCapture.StartSnipping()
   → SnippingOverlayWindow (تحديد منطقة)
   → ScreenshotPreviewWindow
-      → Save / Copy / Open in Editor / Edit with Adawat (7 tools) / Cancel
+      → Save / Copy / Open in Editor / Edit with Adawat (Edit Image unified editor + Compress + Edit Metadata) / Cancel
 
 Extract Text
   → ScreenCapture.CaptureVirtualScreen()

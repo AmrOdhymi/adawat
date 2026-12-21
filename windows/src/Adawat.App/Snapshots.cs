@@ -83,6 +83,14 @@ public static class Snapshots
                 "network-programs" => NetworkProgramsWindow.Make(),
                 "music" => MusicWindow.Make(),
                 "recorder" => ScreenRecorderWindow.MakePreview(),
+                "image-editor-annotate" or "image-editor-redact" or "image-editor-crop" or "image-editor-background" =>
+                    Windows.ImageEditorWindow.Make(files, name["image-editor-".Length..] switch
+                    {
+                        "annotate" => Windows.EditorTab.Annotate,
+                        "redact" => Windows.EditorTab.Redact,
+                        "crop" => Windows.EditorTab.Crop,
+                        _ => Windows.EditorTab.Background,
+                    }),
                 _ => ToolWindows.Make(name, files),
             };
             if (window == null && element == null) { Console.Error.WriteLine($"No window {name}. Known: {string.Join(" ", ToolWindows.Names)}"); return 2; }
