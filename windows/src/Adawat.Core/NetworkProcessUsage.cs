@@ -43,7 +43,7 @@ public static class NetworkProcessMonitor
     private static readonly Dictionary<ConnectionKey, ConnectionCounter> Connections = new();
     private static readonly Dictionary<string, ProgramHistory> Histories = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<int, (string Name, string Path)> ProcessCache = new();
-    private static IReadOnlyList<NetworkProcessRate> _top = [];
+    private static IReadOnlyList<NetworkProcessRate> _ranked = [];
     private static bool _ready;
     private static bool _v4Established;
     private static bool _v6Established;
@@ -59,13 +59,19 @@ public static class NetworkProcessMonitor
     /// <summary>The busiest programs by combined download and upload.</summary>
     public static IReadOnlyList<NetworkProcessRate> TopPrograms(int count = 3) => Snapshot(count).Top;
 
+    /// <summary>Every program with live traffic, busiest first; empty until two samples exist.</summary>
+    public static IReadOnlyList<NetworkProcessRate> AllPrograms()
+    {
+        lock (Gate) return _ranked.Count == 0 ? [] : _ranked.ToArray();
+    }
+
     /// <summary>Readiness and top programs from one locked read.</summary>
     public static NetworkProcessSnapshot Snapshot(int count = 3)
     {
         if (count <= 0) return new(false, []);
         lock (Gate)
         {
-            var top = _top.Count <= count ? _top : _top.Take(count).ToArray();
+            var top = _ranked.Count <= count ? _ranked : _ranked.Take(count).ToArray();
             return new NetworkProcessSnapshot(_ready, top);
         }
     }
@@ -78,7 +84,7 @@ public static class NetworkProcessMonitor
             Connections.Clear();
             Histories.Clear();
             ProcessCache.Clear();
-            _top = [];
+            _ranked = [];
             _ready = false;
             _v4Established = false;
             _v6Established = false;
@@ -136,7 +142,7 @@ public static class NetworkProcessMonitor
         // the whole gap; the per-connection elapsed scaling turns its bytes into the same window.
         if (!v4Ok && !v6Ok)
         {
-            _top = [];
+            _ranked = [];
             _ready = false;
             return;
         }
@@ -160,14 +166,14 @@ public static class NetworkProcessMonitor
         if (baseline)
         {
             Histories.Clear();
-            _top = [];
+            _ranked = [];
             _ready = false;
             return;
         }
 
         if (raw is null)
         {
-            _top = [];
+            _ranked = [];
             _ready = false;
             return;
         }
@@ -224,11 +230,10 @@ public static class NetworkProcessMonitor
 
         Histories.Clear();
         foreach (var pair in next) Histories[pair.Key] = pair.Value;
-        _top = ranked
+        _ranked = ranked
             .OrderByDescending(p => p.Total)
             .ThenByDescending(p => p.Down)
             .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
-            .Take(3)
             .ToList();
         _ready = true;
     }

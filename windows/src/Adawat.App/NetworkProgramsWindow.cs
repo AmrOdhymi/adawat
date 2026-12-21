@@ -49,6 +49,10 @@ public static class NetworkProgramsWindow
         var lastUpdated = DateTime.MinValue;
         var lastSignature = "";
         var stateVersion = 0;
+        var rates = new Dictionary<string, NetworkProcessRate>(StringComparer.OrdinalIgnoreCase);
+        var rows = new Dictionary<string, Border>(StringComparer.OrdinalIgnoreCase);
+        var rateRows = new List<(NetworkProgramInfo Program, TextBlock Down, TextBlock Up)>();
+        var order = new List<string>();
 
         var summary = UI.Text("Scanning network connections...", 14, FontWeights.SemiBold, Theme.Ink);
         var updated = UI.Caption("Starting...");
@@ -62,7 +66,7 @@ public static class NetworkProgramsWindow
         Grid.SetColumn(updated, 1);
         summaryRow.Children.Add(updated);
 
-        var intro = UI.Caption("Live view of programs using TCP/UDP endpoints outside loopback. Blocking creates outbound and inbound Windows Firewall rules for the executable, applies to every running instance, and resets existing IPv4 TCP connections so the block takes effect immediately.").Pad(0, 4);
+        var intro = UI.Caption("Live view of programs using TCP/UDP endpoints outside loopback, ordered by live traffic. Blocking creates outbound and inbound Windows Firewall rules for the executable, applies to every running instance, and resets existing IPv4 TCP connections so the block takes effect immediately. Live download and upload rates come from TCP connections; UDP traffic is not attributed per program.").Pad(0, 4);
 
         // ---- Administrator helper strip ------------------------------------
         var adminDot = new Border
@@ -154,7 +158,7 @@ public static class NetworkProgramsWindow
         listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(FirewallColumnWidth) });
         var programHeader = UI.Text("PROGRAM", 10.5, FontWeights.SemiBold, Theme.Muted);
         programHeader.Margin = new Thickness(10, 0, 0, 0);
-        var connectionHeader = UI.Text("CONNECTIONS", 10.5, FontWeights.SemiBold, Theme.Muted);
+        var connectionHeader = UI.Text("CONNECTIONS & TRAFFIC", 10.5, FontWeights.SemiBold, Theme.Muted);
         connectionHeader.Margin = new Thickness(10, 0, 0, 0);
         var firewallHeader = UI.Text("FIREWALL", 10.5, FontWeights.SemiBold, Theme.Muted);
         firewallHeader.HorizontalAlignment = HorizontalAlignment.Center;
@@ -210,7 +214,7 @@ public static class NetworkProgramsWindow
             summary.Text = $"{all.Count} program{(all.Count == 1 ? "" : "s")}  ·  {connections} connection{(connections == 1 ? "" : "s")}  ·  {blockedCount} blocked";
             updated.Text = lastUpdated == DateTime.MinValue
                 ? "Scanning..."
-                : $"Updated {lastUpdated:HH:mm:ss}  ·  every 2 seconds";
+                : $"Updated {lastUpdated:HH:mm:ss}  ·  live traffic order  ·  every 2 seconds";
 
             var ready = AdminReady();
             var waiting = granting || FirewallClient.WarmingUp;
@@ -308,7 +312,7 @@ public static class NetworkProgramsWindow
             }.Radius("Theme.RadiusCard");
         }
 
-        Border BuildRow(NetworkProgramInfo program)
+        Border BuildRow(NetworkProgramInfo program, out TextBlock downText, out TextBlock upText)
         {
             var isBlocked = program.CanBlock && blocked.Contains(program.Path);
             var activeBlock = isBlocked && blockingEnabled;
@@ -388,6 +392,19 @@ public static class NetworkProgramsWindow
                 activity.Children.Add(none);
             }
 
+            // Live per-program rates measured from TCP extended statistics; UDP is only in adapter totals.
+            downText = UI.Text("—", 11.5, FontWeights.SemiBold, Theme.Muted);
+            upText = UI.Text("—", 11.5, FontWeights.SemiBold, Theme.Muted);
+            var rateRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+            rateRow.Children.Add(UI.Icon("\uE896", 10.5, Theme.Muted));
+            downText.Margin = new Thickness(4, 0, 12, 0);
+            rateRow.Children.Add(downText);
+            rateRow.Children.Add(UI.Icon("\uE898", 10.5, Theme.Muted));
+            upText.Margin = new Thickness(4, 0, 0, 0);
+            rateRow.Children.Add(upText);
+            rateRow.ToolTip = "Live download and upload for this program (measured from TCP connections).";
+            activity.Children.Add(rateRow);
+
             var action = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             if (program.CanBlock)
             {
@@ -448,6 +465,63 @@ public static class NetworkProgramsWindow
                 string.Join(";", p.Connections.Select(c => $"{c.Protocol},{c.LocalAddress},{c.LocalPort},{c.RemoteAddress},{c.RemotePort},{c.State},{c.ProcessId}")))) +
             "\n" + string.Join("\n", blocked.OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
 
+        string RowKey(NetworkProgramInfo program) => string.IsNullOrWhiteSpace(program.Path)
+            ? "pid:" + (program.ProcessIds.Count > 0 ? program.ProcessIds[0].ToString() : "?")
+            : program.Path;
+
+        double RateTotal(NetworkProgramInfo program) =>
+            !string.IsNullOrWhiteSpace(program.Path) && rates.TryGetValue(program.Path, out var rate) ? rate.Total : 0;
+
+        IEnumerable<NetworkProgramInfo> SortPrograms() => all
+            .OrderByDescending(RateTotal)
+            .ThenByDescending(p => !string.IsNullOrWhiteSpace(p.Path) && rates.TryGetValue(p.Path, out var rate) ? rate.Down : 0)
+            .ThenByDescending(p => p.HasActiveConnection)
+            .ThenByDescending(p => p.CanBlock && blocked.Contains(p.Path))
+            .ThenByDescending(p => p.Connections.Count)
+            .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase);
+
+        void SetRateText(NetworkProgramInfo program, TextBlock down, TextBlock up)
+        {
+            var settings = Settings.Current;
+            if (!string.IsNullOrWhiteSpace(program.Path) && rates.TryGetValue(program.Path, out var rate))
+            {
+                down.Text = NetworkFormat.Rate(rate.Down, settings.TaskbarRateUnit, settings.TaskbarByteBase);
+                up.Text = NetworkFormat.Rate(rate.Up, settings.TaskbarRateUnit, settings.TaskbarByteBase);
+                down.Foreground = rate.Down > 0 ? Theme.Accent : Theme.Muted;
+                up.Foreground = rate.Up > 0 ? Theme.Accent2 : Theme.Muted;
+                return;
+            }
+            var measured = NetworkProcessMonitor.IsReady && !string.IsNullOrWhiteSpace(program.Path);
+            var zero = measured ? NetworkFormat.Rate(0, settings.TaskbarRateUnit, settings.TaskbarByteBase) : "—";
+            down.Text = zero;
+            up.Text = zero;
+            down.Foreground = Theme.Muted;
+            up.Foreground = Theme.Muted;
+        }
+
+        void UpdateRates()
+        {
+            if (closed) return;
+            foreach (var (program, down, up) in rateRows) SetRateText(program, down, up);
+            var visible = all.Count(p => p.Connections.Count > 0 || (p.CanBlock && blocked.Contains(p.Path)));
+            if (visible == 0) return;
+            var desired = SortPrograms().Select(RowKey).ToList();
+            if (desired.SequenceEqual(order, StringComparer.OrdinalIgnoreCase)) return;
+            var offset = scroll.VerticalOffset;
+            listPanel.Children.Clear();
+            foreach (var key in desired)
+                if (rows.TryGetValue(key, out var row)) listPanel.Children.Add(row);
+            order.Clear();
+            order.AddRange(desired);
+            if (offset > 0)
+            {
+                window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                {
+                    if (!closed) scroll.ScrollToVerticalOffset(offset);
+                }));
+            }
+        }
+
         void Rebuild(bool force = false)
         {
             if (closed) return;
@@ -456,18 +530,27 @@ public static class NetworkProgramsWindow
             lastSignature = signature;
             var offset = scroll.VerticalOffset;
             listPanel.Children.Clear();
+            rows.Clear();
+            rateRows.Clear();
+            order.Clear();
 
-            var visible = all
-                .OrderByDescending(p => p.HasActiveConnection)
-                .ThenByDescending(p => p.CanBlock && blocked.Contains(p.Path))
-                .ThenByDescending(p => p.Connections.Count)
-                .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
-                .ToList();
-
+            var visible = SortPrograms().ToList();
             if (visible.Count == 0)
+            {
                 listPanel.Children.Add(EmptyCard("No programs have network connections right now."));
+            }
             else
-                foreach (var program in visible) listPanel.Children.Add(BuildRow(program));
+            {
+                foreach (var program in visible)
+                {
+                    var row = BuildRow(program, out var down, out var up);
+                    rows[RowKey(program)] = row;
+                    rateRows.Add((program, down, up));
+                    order.Add(RowKey(program));
+                    SetRateText(program, down, up);
+                    listPanel.Children.Add(row);
+                }
+            }
 
             if (offset > 0)
             {
@@ -500,9 +583,11 @@ public static class NetworkProgramsWindow
             {
                 var snapshot = await Task.Run(() =>
                 {
+                    NetworkProcessMonitor.Sample();
                     var programs = NetworkProgramScanner.Snapshot();
                     var state = FirewallManager.ReadState();
-                    return (programs, state);
+                    var live = NetworkProcessMonitor.AllPrograms();
+                    return (programs, state, live);
                 });
                 if (closed) return;
                 var stateApplied = version == stateVersion;
@@ -517,6 +602,9 @@ public static class NetworkProgramsWindow
                     }
                 }
                 all = NetworkProgramScanner.MergeBlocked(snapshot.programs, blocked).ToList();
+                rates.Clear();
+                foreach (var rate in snapshot.live)
+                    if (!string.IsNullOrWhiteSpace(rate.Path)) rates[rate.Path] = rate;
                 lastUpdated = DateTime.Now;
                 if (stateApplied && !snapshot.state.Readable && !busy)
                     SetStatus("Could not read current Windows Firewall rules; block state may be incomplete.", Theme.Danger);
@@ -525,6 +613,7 @@ public static class NetworkProgramsWindow
 
                 UpdateChrome();
                 Rebuild();
+                UpdateRates();
             }
             catch (Exception e)
             {
