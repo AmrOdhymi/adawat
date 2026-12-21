@@ -420,7 +420,7 @@ internal sealed class TaskbarMonitorView : Grid
     private void BuildNetwork()
     {
         _netUp = ValueText(9.5);
-        _netDown = MutedText(9.5);
+        _netDown = ValueText(9.5);
         _networkPill = Capsule(CompactNetMin, "");
         var networkRows = new Grid();
         networkRows.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
