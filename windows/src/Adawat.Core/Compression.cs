@@ -69,49 +69,67 @@ public static partial class Compression
     public static async Task<IReadOnlyList<string>> Images(IReadOnlyList<string> files, CompressSettings settings, OperationContext context)
     {
         var outputs = new List<string>();
+        string? current = null;
         long before = 0, after = 0;
         var skipped = 0;
-        for (var index = 0; index < files.Count; index++)
+        try
         {
-            context.Report($"Compressing {index + 1} of {files.Count}");
-            context.Progress((double)index / files.Count);
-            var file = files[index];
-            var original = ImageEngine.Size(file);
-            using var image = await ImageEngine.LoadAsync(file);
-            var format = ImageOps.CompressedFormat(file, image);
-            var output = Output.PathFor(file, format.Ext, "compressed");
-            if (settings.Target is { } target)
+            for (var index = 0; index < files.Count; index++)
             {
-                var data = await Task.Run(() => Fit(image, format, target.For(original), settings.ImageMaxPixels));
-                await File.WriteAllBytesAsync(output, data);
-            }
-            else
-            {
-                await Task.Run(() =>
+                context.Cancellation.ThrowIfCancellationRequested();
+                context.Report($"Compressing {index + 1} of {files.Count}");
+                context.Progress((double)index / files.Count);
+                var file = files[index];
+                var original = ImageEngine.Size(file);
+                using var image = await ImageEngine.LoadAsync(file);
+                var format = ImageOps.CompressedFormat(file, image);
+                var output = Output.PathFor(file, format.Ext, "compressed");
+                current = output;
+                if (settings.Target is { } target)
                 {
-                    if (settings.ImageMaxPixels is { } max && Math.Max(image.Width, image.Height) > max)
-                        image.Resize(new MagickGeometry((uint)max, (uint)max));
-                    ImageEngine.Save(image, format, output, settings.Preset.ImageQuality());
-                });
-                // Re-encoding an already tight file can grow it; keep nothing rather than a bigger copy.
-                if (settings.ImageMaxPixels == null && ImageEngine.Size(output) >= original)
-                {
-                    File.Delete(output);
-                    skipped++;
-                    continue;
+                    var limit = target.For(original);
+                    // A file that already fits the target needs no new copy.
+                    if (original <= limit) { skipped++; current = null; continue; }
+                    var data = await Task.Run(() => Fit(image, format, limit, settings.ImageMaxPixels, context.Cancellation), context.Cancellation);
+                    await File.WriteAllBytesAsync(output, data, context.Cancellation);
                 }
+                else
+                {
+                    await Task.Run(() =>
+                    {
+                        if (settings.ImageMaxPixels is { } max && Math.Max(image.Width, image.Height) > max)
+                            image.Resize(new MagickGeometry((uint)max, (uint)max));
+                        ImageEngine.Save(image, format, output, settings.Preset.ImageQuality());
+                    }, context.Cancellation);
+                    // Re-encoding an already tight file can grow it; keep nothing rather than a bigger copy.
+                    if (settings.ImageMaxPixels == null && ImageEngine.Size(output) >= original)
+                    {
+                        File.Delete(output);
+                        skipped++;
+                        current = null;
+                        continue;
+                    }
+                }
+                before += original;
+                after += ImageEngine.Size(output);
+                outputs.Add(output);
+                current = null;
             }
-            before += original;
-            after += ImageEngine.Size(output);
-            outputs.Add(output);
         }
-        if (outputs.Count == 0 && skipped > 0) throw new AdawatException("Already as small as this preset gets. Try Strong or a target size.");
+        catch (OperationCanceledException)
+        {
+            if (current != null) Adawat.Core.Media.MediaOps.TryDelete(current);
+            foreach (var output in outputs) Adawat.Core.Media.MediaOps.TryDelete(output);
+            throw;
+        }
+        if (outputs.Count == 0 && skipped > 0)
+            throw new AdawatException(settings.Target != null ? "Already within the target size." : "Already as small as this preset gets. Try Strong or a target size.");
         context.Finish(Savings("image", outputs.Count, before, after));
         return outputs;
     }
 
     /// <summary>The highest quality that fits <paramref name="limit"/>, shrinking the picture only when even the lowest quality is too big.</summary>
-    private static byte[] Fit(MagickImage source, ImageFormat format, long limit, int? maxPixels)
+    private static byte[] Fit(MagickImage source, ImageFormat format, long limit, int? maxPixels, CancellationToken cancellation = default)
     {
         if (limit < 1024) throw new AdawatException("Enter a target size of at least 1 KB.");
         var longest = (int)Math.Max(source.Width, source.Height);
@@ -119,23 +137,26 @@ public static partial class Compression
         var smallest = long.MaxValue;
         for (var round = 0; round < 8 && pixels >= 32; round++)
         {
+            cancellation.ThrowIfCancellationRequested();
             using var image = (MagickImage)source.Clone();
             if (pixels < longest) image.Resize(new MagickGeometry((uint)pixels, (uint)pixels));
-            if (BestQuality(image, format, limit) is { } data) return data;
+            if (BestQuality(image, format, limit, cancellation) is { } data) return data;
             smallest = Math.Min(smallest, ImageEngine.Encode(image, format, 0.05).LongLength);
             pixels = (int)(pixels * 0.8);
         }
         throw new AdawatException($"Could not reach the target size. Smallest attempt was {Format.Bytes(smallest)}.");
     }
 
-    private static byte[]? BestQuality(MagickImage image, ImageFormat format, long limit)
+    private static byte[]? BestQuality(MagickImage image, ImageFormat format, long limit, CancellationToken cancellation = default)
     {
+        cancellation.ThrowIfCancellationRequested();
         var top = ImageEngine.Encode(image, format, 0.95);
         if (top.LongLength <= limit) return top;
         double low = 0.05, high = 0.95;
         byte[]? best = null;
         for (var step = 0; step < 7; step++)
         {
+            cancellation.ThrowIfCancellationRequested();
             var mid = (low + high) / 2;
             var data = ImageEngine.Encode(image, format, mid);
             if (data.LongLength <= limit) { best = data; low = mid; } else { high = mid; }

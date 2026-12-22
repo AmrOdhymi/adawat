@@ -41,8 +41,8 @@ public static class TrimWindow
             if (endField != null && !endField.IsKeyboardFocused) endField.Text = Format.Time(end);
             timeline.InvalidateVisual();
         }
-        void SetStart(double value) { start = Math.Clamp(value, 0, end - 0.1); media.Seek(start); Update(); }
-        void SetEnd(double value) { end = Math.Clamp(value, start + 0.1, media.Duration); media.Seek(end); Update(); }
+        void SetStart(double value) { start = Math.Clamp(value, 0, Math.Max(0, end - 0.1)); media.Seek(start); Update(); }
+        void SetEnd(double value) { end = Math.Clamp(value, Math.Min(media.Duration, start + 0.1), media.Duration); media.Seek(end); Update(); }
         var dim = new SolidColorBrush(Color.FromArgb(0xA6, 0xFF, 0xFF, 0xFF));
         timeline.Overlay = (dc, w, h) =>
         {
@@ -97,18 +97,9 @@ public static class TrimWindow
         if (video) stack.Children.Add(MediaUI.Transport(media, PlaySelection));
         else
         {
+            stack.Children.Add(MediaUI.Transport(media, PlaySelection, frames: false));
             stack.Children.Add(UI.Check("Trim silent ends automatically", false, v => silence = v).Pad(0, 4));
-            var play = UI.Button("Play Selected Range", PlaySelection, icon: "");
-            play.HorizontalAlignment = HorizontalAlignment.Right;
-            media.Changed += () =>
-            {
-                play.IsEnabled = media.CanPlay;
-                var content = (StackPanel)play.Content;
-                ((TextBlock)content.Children[0]).Text = media.IsPlaying ? "" : "";
-                ((TextBlock)content.Children[^1]).Text = L10n.T(media.IsPlaying ? "Stop" : "Play Selected Range");
-            };
-            play.IsEnabled = false;
-            stack.Children.Add(play);
+            stack.Children.Add(UI.Caption("Silent ends inside the selected range are removed when you save. The preview plays the range as it is.").Pad(0, 0));
         }
         window.Body = stack;
         var apply = UI.Button("Apply", () =>
@@ -231,6 +222,46 @@ public static class SpeedWindow
     }
 }
 
+/// <summary>Rotate Video: choose the direction, applied to the rotation the file already has, without re-encoding.</summary>
+public static class RotateVideoWindow
+{
+    public static Window? Make(IReadOnlyList<string> files) => MediaUI.Open(files, media => Build(media, files));
+
+    private static ToolWindow Build(MediaSession media, IReadOnlyList<string> files)
+    {
+        var direction = RotateDirection.Right;
+        var window = new ToolWindow("Rotate Video", 520);
+        var stack = new StackPanel();
+        stack.Children.Add(MediaUI.Stage(media, 280));
+        stack.Children.Add(MediaUI.Transport(media, frames: false).Pad(0, 6));
+        var caption = UI.Caption("");
+        void Update()
+        {
+            var current = ((media.Info.Rotation % 360) + 360) % 360;
+            var delta = direction switch { RotateDirection.Right => -90, RotateDirection.Left => 90, _ => 180 };
+            var target = ((current + delta) % 360 + 360) % 360;
+            if (target > 180) target -= 360;
+            string Describe(int deg) => deg == 0 ? L10n.T("upright")
+                : Math.Abs(deg) == 180 ? L10n.T("upside down")
+                : deg < 0 ? L10n.T($"{Math.Abs(deg)}° clockwise") : L10n.T($"{deg}° counter-clockwise");
+            caption.Text = L10n.T($"Current orientation: {Describe(current)}. After rotating: {Describe(target)}. The picture is not re-encoded, so nothing is lost.");
+        }
+        stack.Children.Add(UI.Row("Direction", UI.Segmented([(RotateDirection.Right, "90° right"), (RotateDirection.Left, "90° left"), (RotateDirection.Half, "180°")], direction, v => { direction = v; Update(); }), 38).Pad(0, 8));
+        stack.Children.Add(caption.Pad(0, 6));
+        window.Body = stack;
+        var apply = UI.Button("Rotate", () =>
+        {
+            var chosen = direction;
+            window.Close();
+            Runner.Run("Rotate Video", files, (f, c) => MediaOps.Rotate(f, chosen, c));
+        }, primary: true);
+        apply.IsDefault = true;
+        window.Trailing(apply);
+        Update();
+        return window;
+    }
+}
+
 /// <summary>Crop Video: the crop frame over a still that follows the scrubber, a ratio and exact pixel sizes.</summary>
 public static class CropVideoWindow
 {
@@ -249,6 +280,12 @@ public static class CropVideoWindow
         var editor = new CropEditor(360) { Source = first, PixelWidth = width, PixelHeight = height };
         var stack = new StackPanel();
         stack.Children.Add(editor);
+        if (media.Player != null)
+        {
+            // The player sits under the crop frame and shows the frames itself once it has opened the file.
+            var player = media.Player;
+            editor.SetUnderlay(player, hidePicture: false);
+        }
         var w = new TextBox { Width = 70, Height = 26, VerticalContentAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
         var h = new TextBox { Width = 70, Height = 26, VerticalContentAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
         var updating = false;
@@ -279,23 +316,34 @@ public static class CropVideoWindow
         stack.Children.Add(UI.Row("Size", size));
 
         var scrub = new Slider { Minimum = 0, Maximum = Math.Max(media.Duration, 0.01), IsMoveToPointEnabled = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Thickness(0, 10, 0, 0) };
-        var time = UI.Text("", 11, color: Theme.Muted);
         var pending = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
-        pending.Tick += async (_, _) => { pending.Stop(); if (await media.Frame(scrub.Value, 1080) is { } frame) editor.Source = frame; };
-        void Moved() { time.Text = L10n.T($"{Format.Time(scrub.Value)} / {Format.Time(media.Duration)}"); pending.Stop(); pending.Start(); }
-        scrub.ValueChanged += (_, _) => Moved();
+        var frameVersion = 0;
+        var syncing = false;
+        pending.Tick += async (_, _) =>
+        {
+            pending.Stop();
+            if (media.IsOpen) return;
+            var version = ++frameVersion;
+            var at = media.Current;
+            if (await media.Frame(at, 1080) is { } frame && version == frameVersion && !media.IsOpen) editor.Source = frame;
+        };
+        scrub.ValueChanged += (_, _) =>
+        {
+            if (syncing) return;
+            media.Seek(scrub.Value);
+        };
+        media.Opened += () => { editor.ShowPicture(false); pending.Stop(); };
+        media.Changed += () =>
+        {
+            if (syncing) return;
+            syncing = true;
+            scrub.Value = Math.Clamp(media.Current, scrub.Minimum, scrub.Maximum);
+            syncing = false;
+            if (!media.IsOpen) { pending.Stop(); pending.Start(); }
+        };
+        window.Closed += (_, _) => pending.Stop();
         stack.Children.Add(scrub);
-        var bar = new DockPanel { LastChildFill = false };
-        var steps = new StackPanel { Orientation = Orientation.Horizontal, FlowDirection = FlowDirection.LeftToRight };
-        steps.Children.Add(UI.IconButton("", () => scrub.Value = Math.Max(0, scrub.Value - media.FrameStep), "Previous frame", 28).Pad(0, 0));
-        steps.Children.Add(new Border { Width = 8 });
-        steps.Children.Add(UI.IconButton("", () => scrub.Value = Math.Min(media.Duration, scrub.Value + media.FrameStep), "Next frame", 28));
-        DockPanel.SetDock(steps, Dock.Left);
-        DockPanel.SetDock(time, Dock.Right);
-        bar.Children.Add(steps);
-        bar.Children.Add(time);
-        stack.Children.Add(bar);
-        time.Text = L10n.T($"{Format.Time(0)} / {Format.Time(media.Duration)}");
+        stack.Children.Add(MediaUI.Transport(media).Pad(0, 6));
         ShowSize();
         window.Body = stack;
         window.Leading(UI.Button("Reset", () => { editor.SetRatio(null); editor.SetCrop(new Rect(0, 0, 1, 1)); }));
@@ -357,13 +405,14 @@ public static class SplitWindow
         };
         timeline.Pressed = (t, _) =>
         {
+            media.Seek(t);
             var bounds = Bounds();
             for (var i = 0; i < bounds.Count - 1; i++)
-                if (t >= bounds[i] && t <= bounds[i + 1]) { selected = i; media.Seek(bounds[i]); break; }
+                if (t >= bounds[i] && t <= bounds[i + 1]) { selected = i; break; }
             refresh();
             return true;
         };
-        timeline.Dragged = _ => { };
+        timeline.Dragged = t => media.Seek(t);
         stack.Children.Add(timeline);
         stack.Children.Add(MediaUI.Transport(media));
         stack.Children.Add(UI.Divider());
@@ -401,7 +450,7 @@ public static class SplitWindow
             count.Text = L10n.T(points.Count == 1 ? "1 split point" : $"{points.Count} split points");
             add.IsEnabled = CanSplit(media.Current);
             join.Visibility = removed.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            hint.Text = L10n.T(selected is not { } clip ? "Click a clip in the timeline, then press Delete to remove it. Space plays the video."
+            hint.Text = L10n.T(selected is not { } clip ? "Click or drag the timeline to move the playhead, and click a clip to select it. Delete removes the selected clip. Space plays or pauses."
                 : removed.Contains(clip) ? "Press Delete again to keep this clip." : "Press Delete to remove this clip.");
             reset.IsEnabled = points.Count > 0;
             apply.IsEnabled = points.Count > 0 && removed.Count < points.Count + 1;
@@ -417,15 +466,19 @@ public static class SplitWindow
             Refresh();
         };
         media.Changed += () => add.IsEnabled = CanSplit(media.Current);
-        window.KeyDown += (_, e) =>
+        window.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key is Key.Delete or Key.Back && selected is { } clip)
+            if (e.Key is Key.Delete or Key.Back && selected is { } clip && Keyboard.FocusedElement is not TextBox)
             {
                 if (!removed.Remove(clip)) removed.Add(clip);
                 Refresh();
                 e.Handled = true;
             }
-            else if (e.Key == Key.Space) { media.Play(); e.Handled = true; }
+            else if (e.Key == Key.Space && Keyboard.FocusedElement is not TextBox)
+            {
+                media.Play();
+                e.Handled = true;
+            }
         };
         window.Body = stack;
         window.Leading(reset);
@@ -443,7 +496,8 @@ public static class FramesWindow
 
     private static ToolWindow Build(MediaSession media)
     {
-        var frames = new List<(double Time, BitmapSource? Image)>();
+        var frames = new List<FrameEntry>();
+        var closed = false;
         var window = new ToolWindow("Video Snapshots", 580);
         var stack = new StackPanel();
         stack.Children.Add(MediaUI.Stage(media, 300));
@@ -462,7 +516,7 @@ public static class FramesWindow
         var scroller = new ScrollViewer { Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(0, 8, 0, 0) };
         stack.Children.Add(scroller);
         var save = UI.Button("Save 1 Frame", () => { }, primary: true);
-        bool Taken() => frames.Any(f => Math.Abs(f.Time - media.Current) < media.FrameStep / 2);
+        bool Taken() => frames.Any(f => Math.Abs(f.Time - media.Current) < Math.Max(media.FrameStep / 2, 0.001));
         void Build()
         {
             strip.Children.Clear();
@@ -494,14 +548,17 @@ public static class FramesWindow
         {
             if (Taken()) return;
             var time = media.Current;
-            frames.Add((time, null));
+            var entry = new FrameEntry { Time = time };
+            frames.Add(entry);
             frames.Sort((a, b) => a.Time.CompareTo(b.Time));
             Build();
             var image = await media.Frame(time, 120);
-            var at = frames.FindIndex(f => f.Time == time);
-            if (at >= 0) { frames[at] = (time, image); Build(); }
+            if (closed || !frames.Contains(entry)) return;
+            entry.Image = image;
+            Build();
         };
         media.Changed += () => add.IsEnabled = !Taken();
+        window.Closed += (_, _) => closed = true;
         save.Click += (_, _) =>
         {
             var times = frames.Select(f => f.Time).ToList();
@@ -514,6 +571,8 @@ public static class FramesWindow
         Build();
         return window;
     }
+
+    private sealed class FrameEntry { public double Time; public BitmapSource? Image; }
 }
 
 /// <summary>Redact Video: rectangles drawn on the video, each covering its own stretch of time, filled or blurred.</summary>
@@ -528,8 +587,9 @@ public static class RedactVideoWindow
         var first = Task.Run(() => media.Frame(0, 720)).GetAwaiter().GetResult()
                     ?? throw new AdawatException($"Couldn't read a frame from {Path.GetFileName(media.File)}");
         var blur = false;
+        var blurStrength = 0.5;
         var color = Colors.Black;
-        var window = new ToolWindow("Redact Video", 580);
+        var window = new ToolWindow("Redact Video", 660);
         var editor = new BoxEditor(290) { Source = first };
         Range RangeOf(BoxEditor.Box box) => (Range)(box.Tag ??= new Range { Start = 0, End = media.Duration });
         editor.Visible = box => { var r = RangeOf(box); return r.Start <= media.Current + 0.001 && media.Current <= r.End + 0.001; };
@@ -541,7 +601,16 @@ public static class RedactVideoWindow
             media.Opened += () => editor.ShowPicture(false);
         }
         var pending = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
-        pending.Tick += async (_, _) => { pending.Stop(); if (await media.Frame(media.Current, 720) is { } frame) editor.Source = frame; };
+        var frameVersion = 0;
+        pending.Tick += async (_, _) =>
+        {
+            pending.Stop();
+            if (media.IsOpen) return;
+            var version = ++frameVersion;
+            var at = media.Current;
+            if (await media.Frame(at, 720) is { } frame && version == frameVersion && !media.IsOpen) editor.Source = frame;
+        };
+        media.Opened += () => pending.Stop();
         Action rows_ = () => { };
         void Paint() => editor.Fill = blur ? new SolidColorBrush(Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF)) : new SolidColorBrush(color);
         Paint();
@@ -549,21 +618,25 @@ public static class RedactVideoWindow
         stack.Children.Add(editor);
         var colorWell = ColorWell.Make(color, c => { color = c; Paint(); editor.Draw(); });
         var colorRow = UI.Row("Color", colorWell, 34);
+        var blurRow = UI.Row("Blur strength", UI.Slider(0, 100, 50, v => blurStrength = v / 100, v => L10n.T($"{Math.Round(v)}%")), 34);
+        blurRow.Visibility = Visibility.Collapsed;
         stack.Children.Add(UI.Row("Style", UI.Segmented([(false, "Solid"), (true, "Blur")], false, v =>
         {
             blur = v;
             colorRow.Visibility = v ? Visibility.Collapsed : Visibility.Visible;
+            blurRow.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
             Paint();
             editor.Draw();
         }), 38).Pad(0, 8));
         stack.Children.Add(colorRow);
+        stack.Children.Add(blurRow);
         stack.Children.Add(UI.Divider());
         var header = new DockPanel { LastChildFill = false };
         var title = UI.Text("Redactions", 12, FontWeights.SemiBold);
         DockPanel.SetDock(title, Dock.Left);
         header.Children.Add(title);
         var trash = UI.IconButton("", editor.DeleteSelected, "Delete Redaction", 28);
-        var whole = UI.Button("Show for Entire Video", () =>
+        var whole = UI.Button("Cover Entire Video", () =>
         {
             if (editor.Selected is not { } box) return;
             var r = RangeOf(box);
@@ -571,6 +644,7 @@ public static class RedactVideoWindow
             r.End = media.Duration;
             rows_();
         });
+        whole.ToolTip = L10n.T("Extends the selected box from the start to the end of the video.");
         whole.Margin = new Thickness(0, 0, 6, 0);
         DockPanel.SetDock(trash, Dock.Right);
         DockPanel.SetDock(whole, Dock.Right);
@@ -586,9 +660,9 @@ public static class RedactVideoWindow
         var save = UI.Button("Save Redacted Copy", () =>
         {
             var redactions = editor.Boxes.Select(b => { var r = RangeOf(b); return new VideoRedaction(b.Rect.X, b.Rect.Y, b.Rect.Width, b.Rect.Height, r.Start, r.End); }).ToList();
-            var (useBlur, rgb) = (blur, MediaUI.Rgb(color));
+            var (useBlur, rgb, strength) = (blur, MediaUI.Rgb(color), blurStrength);
             window.Close();
-            Runner.Run("Redact Video", [media.File], async (f, c) => [await MediaTools.Redact(f[0], redactions, useBlur, rgb, c)]);
+            Runner.Run("Redact Video", [media.File], async (f, c) => [await MediaTools.Redact(f[0], redactions, useBlur, rgb, strength, c)]);
         }, primary: true);
 
         void Rows()
@@ -597,13 +671,55 @@ public static class RedactVideoWindow
             for (var i = 0; i < editor.Boxes.Count; i++)
             {
                 var box = editor.Boxes[i];
-                var row = new Grid { Height = 24, Margin = new Thickness(0, 0, 0, 6) };
+                var range = RangeOf(box);
+                var row = new Grid { Height = 28, Margin = new Thickness(0, 0, 0, 6) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.Children.Add(UI.Text(L10n.T($"{i + 1}"), 11, color: Theme.Muted));
-                var bar = new RangeBar(media, RangeOf(box), L10n.T($"Box {i + 1}"), box == editor.Selected, () => { editor.Select(box); media.Seek(RangeOf(box).Start); });
+                var bar = new RangeBar(media, range, L10n.T($"Box {i + 1}"), box == editor.Selected, () => { editor.Select(box); media.Seek(range.Start); });
                 Grid.SetColumn(bar, 1);
                 row.Children.Add(bar);
+                TextBox? startField = null, endField = null;
+                void SyncFields()
+                {
+                    if (startField != null && !startField.IsKeyboardFocused) startField.Text = Format.Time(range.Start);
+                    if (endField != null && !endField.IsKeyboardFocused) endField.Text = Format.Time(range.End);
+                }
+                void SetStart(double value)
+                {
+                    range.Start = Math.Clamp(value, 0, Math.Max(0, range.End - 0.1));
+                    media.Seek(range.Start);
+                    bar.InvalidateVisual();
+                    editor.Draw();
+                    SyncFields();
+                }
+                void SetEnd(double value)
+                {
+                    range.End = Math.Clamp(value, Math.Min(media.Duration, range.Start + 0.1), media.Duration);
+                    media.Seek(range.End);
+                    bar.InvalidateVisual();
+                    editor.Draw();
+                    SyncFields();
+                }
+                startField = MediaUI.TimeField(range.Start, SetStart);
+                endField = MediaUI.TimeField(range.End, SetEnd);
+                bar.RangeChanged = () => { SyncFields(); editor.Draw(); };
+                StackPanel Field(string title, TextBox box)
+                {
+                    var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                    panel.Children.Add(UI.Text(title, 10, color: Theme.Muted).Pad(0, 0));
+                    panel.Children.Add(new Border { Width = 4 });
+                    panel.Children.Add(box);
+                    return panel;
+                }
+                var startWrap = Field("Start", startField);
+                Grid.SetColumn(startWrap, 2);
+                row.Children.Add(startWrap);
+                var endWrap = Field("End", endField);
+                Grid.SetColumn(endWrap, 3);
+                row.Children.Add(endWrap);
                 rows.Children.Add(row);
             }
             empty.Visibility = editor.Boxes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -634,6 +750,7 @@ public static class RedactVideoWindow
         private readonly string _label;
         private readonly bool _selected;
         private readonly Action _pick;
+        public Action? RangeChanged { get; set; }
         private int _edge;
 
         public RangeBar(MediaSession media, Range range, string label, bool selected, Action pick)
@@ -679,6 +796,7 @@ public static class RedactVideoWindow
             if (_edge == 1) _range.Start = Math.Clamp(t, 0, _range.End - 0.1);
             else _range.End = Math.Clamp(t, _range.Start + 0.1, _media.Duration);
             _media.Seek(_edge == 1 ? _range.Start : _range.End);
+            RangeChanged?.Invoke();
             InvalidateVisual();
         }
 

@@ -72,14 +72,18 @@ public static class CompressWindow
             estimateText.Text = "…";
             savedText.Text = "";
             try { await Task.Delay(250, cts.Token); } catch (TaskCanceledException) { return; }
-            var estimate = await Compression.Estimate(files, kind!.Value, Current());
-            if (cts.IsCancellationRequested) return;
-            estimateText.Text = estimate is { } e ? Format.Bytes(e) : "—";
-            if (estimate is { } value && original > 0)
+            try
             {
-                var saved = 100 - (int)Math.Round((double)value / original * 100);
-                savedText.Text = L10n.T(saved > 0 ? $"about {saved}% smaller" : "little to gain");
+                var estimate = await Compression.Estimate(files, kind!.Value, Current(), cts.Token);
+                if (cts.IsCancellationRequested) return;
+                estimateText.Text = estimate is { } e ? Format.Bytes(e) : "—";
+                if (estimate is { } value && original > 0)
+                {
+                    var saved = 100 - (int)Math.Round((double)value / original * 100);
+                    savedText.Text = L10n.T(saved > 0 ? $"about {saved}% smaller" : "little to gain");
+                }
             }
+            catch (OperationCanceledException) { }
         }
 
         var presets = UI.Segmented([(CompressPreset.Light, "Light"), (CompressPreset.Balanced, "Balanced"), (CompressPreset.Strong, "Strong")], preset, p =>

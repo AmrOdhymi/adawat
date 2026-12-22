@@ -33,6 +33,7 @@ public static class ProcessRunner
     public static async Task<Result> Run(string tool, IEnumerable<string> arguments, Action<string>? onLine = null,
                                          CancellationToken cancellation = default, string? input = null)
     {
+        cancellation.ThrowIfCancellationRequested();
         var info = new ProcessStartInfo(tool)
         {
             UseShellExecute = false,

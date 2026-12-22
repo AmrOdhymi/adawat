@@ -1,3 +1,4 @@
+using Adawat.Core.Media;
 using ImageMagick;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
@@ -10,20 +11,29 @@ public static class ImageOps
     public static async Task<IReadOnlyList<string>> Convert(IReadOnlyList<string> files, ImageFormat format, OperationContext context)
     {
         var outputs = new List<string>();
-        for (var index = 0; index < files.Count; index++)
+        try
         {
-            context.Report($"Converting {index + 1} of {files.Count}");
-            context.Progress((double)index / files.Count);
-            var file = files[index];
-            var output = Output.PathFor(file, format.Ext);
-            await Task.Run(() =>
+            for (var index = 0; index < files.Count; index++)
             {
-                using var image = ImageEngine.Load(file);
-                ImageEngine.Save(image, format, output, 0.9);
-            });
-            outputs.Add(output);
+                context.Cancellation.ThrowIfCancellationRequested();
+                context.Report($"Converting {index + 1} of {files.Count}");
+                context.Progress((double)index / files.Count);
+                var file = files[index];
+                var output = Output.PathFor(file, format.Ext);
+                await Task.Run(() =>
+                {
+                    using var image = ImageEngine.Load(file);
+                    ImageEngine.Save(image, format, output, 0.9);
+                }, context.Cancellation);
+                outputs.Add(output);
+            }
+            return outputs;
         }
-        return outputs;
+        catch (OperationCanceledException)
+        {
+            foreach (var output in outputs) MediaOps.TryDelete(output);
+            throw;
+        }
     }
 
     /// <summary>Lossy formats stay as they are; lossless ones become JPEG, or WebP when they carry transparency.</summary>
@@ -43,41 +53,63 @@ public static class ImageOps
     public static async Task<IReadOnlyList<string>> Resize(IReadOnlyList<string> files, int maxPixels, OperationContext context)
     {
         var outputs = new List<string>();
-        for (var index = 0; index < files.Count; index++)
+        try
         {
-            context.Report($"Resizing {index + 1} of {files.Count}");
-            var file = files[index];
-            var output = await Task.Run(() =>
+            for (var index = 0; index < files.Count; index++)
             {
-                using var image = ImageEngine.Load(file, maxPixels);
-                var path = Output.PathFor(file, EditedFormat(file).Ext, $"{image.Width}x{image.Height}");
-                ImageEngine.Save(image, EditedFormat(file), path, 0.9);
-                return path;
-            });
-            outputs.Add(output);
+                context.Cancellation.ThrowIfCancellationRequested();
+                context.Report($"Resizing {index + 1} of {files.Count}");
+                context.Progress((double)index / files.Count);
+                var file = files[index];
+                var output = await Task.Run(() =>
+                {
+                    using var image = ImageEngine.Load(file, maxPixels);
+                    var path = Output.PathFor(file, EditedFormat(file).Ext, $"{image.Width}x{image.Height}");
+                    ImageEngine.Save(image, EditedFormat(file), path, 0.9);
+                    return path;
+                }, context.Cancellation);
+                outputs.Add(output);
+            }
+            return outputs;
         }
-        return outputs;
+        catch (OperationCanceledException)
+        {
+            foreach (var output in outputs) MediaOps.TryDelete(output);
+            throw;
+        }
     }
 
     public static async Task<IReadOnlyList<string>> RemoveMetadata(IReadOnlyList<string> files, OperationContext context)
     {
         var outputs = new List<string>();
-        foreach (var file in files)
+        try
         {
-            var output = Output.PathFor(file, Path.GetExtension(file).TrimStart('.'), "clean");
-            await Task.Run(() =>
+            for (var index = 0; index < files.Count; index++)
             {
-                using var image = new MagickImage(file);
-                var format = ImageFormat.Of(file) ?? ImageFormat.Png;
-                // Re-encoding at the highest quality keeps the picture while dropping every tag but the color profile.
-                image.AutoOrient();
-                var icc = image.GetColorProfile();
-                image.Strip();
-                if (icc != null) image.SetProfile(icc);
-                image.Quality = 95;
-                image.Write(output, format.Magick);
-            });
-            outputs.Add(output);
+                context.Cancellation.ThrowIfCancellationRequested();
+                context.Report($"Removing metadata {index + 1} of {files.Count}");
+                context.Progress((double)index / files.Count);
+                var file = files[index];
+                var output = Output.PathFor(file, Path.GetExtension(file).TrimStart('.'), "clean");
+                await Task.Run(() =>
+                {
+                    using var image = new MagickImage(file);
+                    var format = ImageFormat.Of(file) ?? ImageFormat.Png;
+                    // Re-encoding at the highest quality keeps the picture while dropping every tag but the color profile.
+                    image.AutoOrient();
+                    var icc = image.GetColorProfile();
+                    image.Strip();
+                    if (icc != null) image.SetProfile(icc);
+                    image.Quality = 95;
+                    image.Write(output, format.Magick);
+                }, context.Cancellation);
+                outputs.Add(output);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            foreach (var output in outputs) MediaOps.TryDelete(output);
+            throw;
         }
         context.Finish(files.Count == 1 ? "Metadata removed from 1 image" : $"Metadata removed from {files.Count} images");
         return outputs;
@@ -88,24 +120,34 @@ public static class ImageOps
                                                        OperationContext context, (int Width, int Height)? exactSize = null)
     {
         var outputs = new List<string>();
-        for (var index = 0; index < files.Count; index++)
+        try
         {
-            context.Report($"Cropping {index + 1} of {files.Count}");
-            var file = files[index];
-            var output = Output.PathFor(file, EditedFormat(file).Ext, "cropped");
-            await Task.Run(() =>
+            for (var index = 0; index < files.Count; index++)
             {
-                using var image = ImageEngine.Load(file);
-                var geometry = new MagickGeometry((int)Math.Round(rect.X * image.Width), (int)Math.Round(rect.Y * image.Height),
-                                                  (uint)Math.Max(1, Math.Round(rect.W * image.Width)), (uint)Math.Max(1, Math.Round(rect.H * image.Height)));
-                image.Crop(geometry);
-                image.ResetPage();
-                if (exactSize is { } size) image.Resize(new MagickGeometry((uint)size.Width, (uint)size.Height) { IgnoreAspectRatio = true });
-                ImageEngine.Save(image, EditedFormat(file), output, 0.92);
-            });
-            outputs.Add(output);
+                context.Cancellation.ThrowIfCancellationRequested();
+                context.Report($"Cropping {index + 1} of {files.Count}");
+                context.Progress((double)index / files.Count);
+                var file = files[index];
+                var output = Output.PathFor(file, EditedFormat(file).Ext, "cropped");
+                await Task.Run(() =>
+                {
+                    using var image = ImageEngine.Load(file);
+                    var geometry = new MagickGeometry((int)Math.Round(rect.X * image.Width), (int)Math.Round(rect.Y * image.Height),
+                                                      (uint)Math.Max(1, Math.Round(rect.W * image.Width)), (uint)Math.Max(1, Math.Round(rect.H * image.Height)));
+                    image.Crop(geometry);
+                    image.ResetPage();
+                    if (exactSize is { } size) image.Resize(new MagickGeometry((uint)size.Width, (uint)size.Height) { IgnoreAspectRatio = true });
+                    ImageEngine.Save(image, EditedFormat(file), output, 0.92);
+                }, context.Cancellation);
+                outputs.Add(output);
+            }
+            return outputs;
         }
-        return outputs;
+        catch (OperationCanceledException)
+        {
+            foreach (var output in outputs) MediaOps.TryDelete(output);
+            throw;
+        }
     }
 
     /// <summary>The largest centred square, for one-step runs without the crop window.</summary>
@@ -114,6 +156,7 @@ public static class ImageOps
         var outputs = new List<string>();
         foreach (var file in files)
         {
+            context.Cancellation.ThrowIfCancellationRequested();
             double w, h;
             using (var upright = await ImageEngine.LoadAsync(file)) (w, h) = (upright.Width, upright.Height);
             var side = Math.Min(w, h);
@@ -126,52 +169,75 @@ public static class ImageOps
     public static async Task<IReadOnlyList<string>> Rotate(IReadOnlyList<string> files, OperationContext context)
     {
         var outputs = new List<string>();
-        foreach (var file in files)
+        try
         {
-            var output = Output.PathFor(file, Path.GetExtension(file).TrimStart('.'), "rotated");
-            await Task.Run(() =>
+            for (var index = 0; index < files.Count; index++)
             {
-                if (ImageFormat.Of(file) == ImageFormat.Jpeg && ExifOrientation.TryRotate(File.ReadAllBytes(file)) is { } rotated)
+                context.Cancellation.ThrowIfCancellationRequested();
+                context.Report($"Rotating {index + 1} of {files.Count}");
+                context.Progress((double)index / files.Count);
+                var file = files[index];
+                var output = Output.PathFor(file, Path.GetExtension(file).TrimStart('.'), "rotated");
+                await Task.Run(() =>
                 {
-                    File.WriteAllBytes(output, rotated);
-                    return;
-                }
-                using var image = ImageEngine.Load(file);
-                image.Rotate(90);
-                ImageEngine.Save(image, ImageFormat.Of(file) ?? ImageFormat.Png, output, 0.95);
-            });
-            outputs.Add(output);
+                    if (ImageFormat.Of(file) == ImageFormat.Jpeg && ExifOrientation.TryRotate(File.ReadAllBytes(file)) is { } rotated)
+                    {
+                        File.WriteAllBytes(output, rotated);
+                        return;
+                    }
+                    using var image = ImageEngine.Load(file);
+                    image.Rotate(90);
+                    ImageEngine.Save(image, ImageFormat.Of(file) ?? ImageFormat.Png, output, 0.95);
+                }, context.Cancellation);
+                outputs.Add(output);
+            }
+            return outputs;
         }
-        return outputs;
+        catch (OperationCanceledException)
+        {
+            foreach (var output in outputs) MediaOps.TryDelete(output);
+            throw;
+        }
     }
 
     public static async Task<IReadOnlyList<string>> MakePdf(IReadOnlyList<string> files, OperationContext context)
     {
+        context.Cancellation.ThrowIfCancellationRequested();
         context.Report(files.Count == 1 ? "Creating PDF from 1 image" : $"Creating PDF from {files.Count} images");
         var name = files.Count == 1 ? Path.GetFileNameWithoutExtension(files[0]) : "Images";
         var output = Output.Named($"{name}.pdf", files[0]);
-        await Task.Run(() =>
+        try
         {
-            using var document = new PdfDocument();
-            document.Info.Creator = "Adawat";
-            for (var index = 0; index < files.Count; index++)
+            await Task.Run(() =>
             {
-                context.Progress((double)index / files.Count);
-                using var image = ImageEngine.Load(files[index]);
-                var lossy = !image.HasAlpha;
-                var bytes = ImageEngine.Encode(image, lossy ? ImageFormat.Jpeg : ImageFormat.Png, 0.92);
-                using var stream = new MemoryStream(bytes);
-                using var picture = XImage.FromStream(stream);
-                // Pages are sized to the picture at 72 points per inch of its own resolution, so nothing is cropped.
-                var dpi = image.Density.X > 1 ? image.Density.ChangeUnits(DensityUnit.PixelsPerInch).X : 144;
-                var page = document.AddPage();
-                page.Width = XUnit.FromPoint(image.Width * 72 / dpi);
-                page.Height = XUnit.FromPoint(image.Height * 72 / dpi);
-                using var graphics = XGraphics.FromPdfPage(page);
-                graphics.DrawImage(picture, 0, 0, page.Width.Point, page.Height.Point);
-            }
-            document.Save(output);
-        });
+                using var document = new PdfDocument();
+                document.Info.Creator = "Adawat";
+                for (var index = 0; index < files.Count; index++)
+                {
+                    context.Cancellation.ThrowIfCancellationRequested();
+                    context.Report($"Adding image {index + 1} of {files.Count}");
+                    context.Progress((double)index / files.Count);
+                    using var image = ImageEngine.Load(files[index]);
+                    var lossy = !image.HasAlpha;
+                    var bytes = ImageEngine.Encode(image, lossy ? ImageFormat.Jpeg : ImageFormat.Png, 0.92);
+                    using var stream = new MemoryStream(bytes);
+                    using var picture = XImage.FromStream(stream);
+                    // Pages are sized to the picture at 72 points per inch of its own resolution, so nothing is cropped.
+                    var dpi = image.Density.X > 1 ? image.Density.ChangeUnits(DensityUnit.PixelsPerInch).X : 144;
+                    var page = document.AddPage();
+                    page.Width = XUnit.FromPoint(image.Width * 72 / dpi);
+                    page.Height = XUnit.FromPoint(image.Height * 72 / dpi);
+                    using var graphics = XGraphics.FromPdfPage(page);
+                    graphics.DrawImage(picture, 0, 0, page.Width.Point, page.Height.Point);
+                }
+                document.Save(output);
+            }, context.Cancellation);
+        }
+        catch (OperationCanceledException)
+        {
+            MediaOps.TryDelete(output);
+            throw;
+        }
         return [output];
     }
 
@@ -181,7 +247,9 @@ public static class ImageOps
         var all = new List<string>();
         for (var index = 0; index < files.Count; index++)
         {
+            context.Cancellation.ThrowIfCancellationRequested();
             context.Report($"Reading text {index + 1} of {files.Count}");
+            context.Progress((double)index / files.Count);
             var file = files[index];
             string text;
             if (FileKinds.Of(file) == FileKind.Pdf)
@@ -196,7 +264,7 @@ public static class ImageOps
             text = text.Trim();
             if (text.Length == 0) continue;
             var output = Output.PathFor(file, "txt");
-            await File.WriteAllTextAsync(output, text);
+            await File.WriteAllTextAsync(output, text, context.Cancellation);
             outputs.Add(output);
             all.Add(text);
         }
@@ -209,8 +277,12 @@ public static class ImageOps
     public static async Task<IReadOnlyList<string>> ReadQrCodes(IReadOnlyList<string> files, OperationContext context)
     {
         var payloads = new List<string>();
-        foreach (var file in files)
+        for (var index = 0; index < files.Count; index++)
         {
+            context.Cancellation.ThrowIfCancellationRequested();
+            context.Report($"Reading QR codes {index + 1} of {files.Count}");
+            context.Progress((double)index / files.Count);
+            var file = files[index];
             using var image = await ImageEngine.LoadAsync(file);
             payloads.AddRange(Recognition.Codes(image));
         }

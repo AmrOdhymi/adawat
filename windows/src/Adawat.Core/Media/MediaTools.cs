@@ -39,7 +39,8 @@ public static class MediaTools
     /// <summary>A faster or slower copy. Audio keeps its pitch through chained atempo filters (each 0.5…2).</summary>
     public static async Task<string> ChangeSpeed(string file, double speed, OperationContext context)
     {
-        var info = await MediaProbe.Info(file);
+        context.Cancellation.ThrowIfCancellationRequested();
+        var info = await MediaProbe.Info(file, context.Cancellation);
         speed = Math.Clamp(speed, 0.25, 4);
         var tempo = new List<string>();
         var remaining = speed;
@@ -73,8 +74,9 @@ public static class MediaTools
         var outputs = new List<string>();
         for (var index = 0; index < files.Count; index++)
         {
+            context.Cancellation.ThrowIfCancellationRequested();
             var file = files[index];
-            var info = await MediaProbe.Info(file);
+            var info = await MediaProbe.Info(file, context.Cancellation);
             var ext = VideoExtension(file);
             var output = Output.PathFor(file, ext, "cropped");
             await MediaOps.Encode(file, output, ["-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0", "-vf", crop, .. VideoEncoder(info), "-c:a", "copy", .. FastStart(ext)],
@@ -87,7 +89,8 @@ public static class MediaTools
     /// <summary>Cuts the video at <paramref name="points"/>. Kept clips go into one folder, or are joined back into a single video.</summary>
     public static async Task<IReadOnlyList<string>> Split(string file, IReadOnlyList<double> points, ISet<int> removed, bool joinKept, OperationContext context)
     {
-        var info = await MediaProbe.Info(file);
+        context.Cancellation.ThrowIfCancellationRequested();
+        var info = await MediaProbe.Info(file, context.Cancellation);
         var bounds = new List<double> { 0 };
         bounds.AddRange(points.OrderBy(p => p).Where(p => p > 0.05 && p < info.Duration - 0.05));
         bounds.Add(info.Duration);
@@ -118,11 +121,20 @@ public static class MediaTools
         }
         var folder = Output.Named($"{stem} clips", file);
         Directory.CreateDirectory(folder);
-        for (var order = 0; order < segments.Count; order++)
+        try
         {
-            context.Report($"Saving clip {order + 1} of {segments.Count}");
-            var output = Path.Combine(folder, $"{stem} {order + 1:00}.{ext}");
-            await MediaOps.CutSegment(file, segments[order].Start, segments[order].End, output, info, context.ProgressFor(order, segments.Count), context);
+            for (var order = 0; order < segments.Count; order++)
+            {
+                context.Cancellation.ThrowIfCancellationRequested();
+                context.Report($"Saving clip {order + 1} of {segments.Count}");
+                var output = Path.Combine(folder, $"{stem} {order + 1:00}.{ext}");
+                await MediaOps.CutSegment(file, segments[order].Start, segments[order].End, output, info, context.ProgressFor(order, segments.Count), context);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            MediaOps.TryDeleteFolder(folder);
+            throw;
         }
         context.Finish(segments.Count == 1 ? "Saved 1 clip" : $"Saved {segments.Count} clips");
         return [folder];
@@ -132,39 +144,54 @@ public static class MediaTools
     public static async Task<IReadOnlyList<string>> SaveFrames(string file, IReadOnlyList<double> times, OperationContext context)
     {
         if (times.Count == 0) throw new AdawatException("Add a frame to save.");
+        context.Cancellation.ThrowIfCancellationRequested();
         var stem = Path.GetFileNameWithoutExtension(file);
         string? folder = times.Count > 1 ? Output.Named($"{stem} frames", file) : null;
         if (folder != null) Directory.CreateDirectory(folder);
         var outputs = new List<string>();
         var sorted = times.OrderBy(t => t).ToList();
-        for (var index = 0; index < sorted.Count; index++)
+        try
         {
-            context.Progress((double)index / sorted.Count);
-            var time = sorted[index];
-            var output = folder != null ? Path.Combine(folder, $"Frame {index + 1:000} - {time.ToString("0.000", CultureInfo.InvariantCulture)}s.png")
-                                        : Output.PathFor(file, "png", time.ToString("0.000", CultureInfo.InvariantCulture) + "s");
-            await MediaOps.Frame(file, time, output);
-            if (folder == null) outputs.Add(output);
+            for (var index = 0; index < sorted.Count; index++)
+            {
+                context.Cancellation.ThrowIfCancellationRequested();
+                context.Progress((double)index / sorted.Count);
+                var time = sorted[index];
+                var output = folder != null ? Path.Combine(folder, $"Frame {index + 1:000} - {time.ToString("0.000", CultureInfo.InvariantCulture)}s.png")
+                                            : Output.PathFor(file, "png", time.ToString("0.000", CultureInfo.InvariantCulture) + "s");
+                await MediaOps.Frame(file, time, output, context);
+                if (folder == null) outputs.Add(output);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (folder != null) MediaOps.TryDeleteFolder(folder);
+            else foreach (var output in outputs) MediaOps.TryDelete(output);
+            throw;
         }
         return folder != null ? [folder] : outputs;
     }
 
     /// <summary>Covers each area for its time range: a filled box, or a pixelated blur.</summary>
-    public static async Task<string> Redact(string file, IReadOnlyList<VideoRedaction> redactions, bool blur, Rgb color, OperationContext context)
+    public static async Task<string> Redact(string file, IReadOnlyList<VideoRedaction> redactions, bool blur, Rgb color, double blurStrength, OperationContext context)
     {
         if (redactions.Count == 0) throw new AdawatException("Draw at least one redaction.");
-        var info = await MediaProbe.Info(file);
+        context.Cancellation.ThrowIfCancellationRequested();
+        var info = await MediaProbe.Info(file, context.Cancellation);
         static string Enable(VideoRedaction r) => $"between(t\\,{N(r.Start)}\\,{N(r.End)})";
         var format = info.IsHighDepth ? "yuv420p10le" : "yuv420p";
         string graph;
         if (blur)
         {
+            var strength = Math.Clamp(blurStrength, 0, 1);
+            var divisor = Math.Max(2, (int)Math.Round(4 + strength * 24));
+            var radius = Math.Max(1, (int)Math.Round(1 + strength * 6));
             var g = new System.Text.StringBuilder("[0:v]null[v0];");
             for (var index = 0; index < redactions.Count; index++)
             {
                 var r = redactions[index];
                 g.Append($"[v{index}]split[b{index}][c{index}];[c{index}]crop=w=iw*{N(r.W)}:h=ih*{N(r.H)}:x=iw*{N(r.X)}:y=ih*{N(r.Y)},");
-                g.Append($"scale=w=max(2\\,trunc(iw/16)):h=max(2\\,trunc(ih/16)),scale=w=iw*16:h=ih*16:flags=neighbor,boxblur=4[p{index}];");
+                g.Append($"scale=w=max(2\\,trunc(iw/{divisor})):h=max(2\\,trunc(ih/{divisor})),scale=w=iw*{divisor}:h=ih*{divisor}:flags=neighbor,boxblur={radius}[p{index}];");
                 g.Append($"[b{index}][p{index}]overlay=x=main_w*{N(r.X)}:y=main_h*{N(r.Y)}:enable='{Enable(r)}'[v{index + 1}];");
             }
             g.Append($"[v{redactions.Count}]format={format}[out]");
@@ -204,24 +231,68 @@ public static class MediaTools
         return output;
     }
 
-    /// <summary>The pan filter for a mono or stereo result with per-side volume; <paramref name="solo"/> previews one source channel.</summary>
+    /// <summary>The pan filter for a mono or stereo result with per-side volume; <paramref name="solo"/> previews one source channel.
+    /// Surround channels are folded down into left and right with standard weights.</summary>
     public static string ChannelFilter(MediaInfo info, bool mono, double left, double right, int? solo = null)
     {
-        if (info.AudioChannels < 2)
+        var channels = Math.Max(1, info.AudioChannels);
+        if (solo is { } s) return $"pan=mono|c0=c{Math.Clamp(s, 0, channels - 1)}";
+        double[] leftWeights, rightWeights;
+        if (channels == 1)
         {
-            // One source channel: a term may not name it twice, so the two sides' gains are combined.
-            if (solo != null) return "pan=mono|c0=c0";
-            if (mono) return $"pan=mono|c0={N((left + right) / 2)}*c0";
-            return $"pan=stereo|c0={N(left)}*c0|c1={N(right)}*c0";
+            leftWeights = [1];
+            rightWeights = [1];
         }
-        if (solo is { } s) return $"pan=mono|c0=c{(s == 0 ? 0 : 1)}";
-        if (mono) return $"pan=mono|c0={N(left * 0.5)}*c0+{N(right * 0.5)}*c1";
-        return $"pan=stereo|c0={N(left)}*c0|c1={N(right)}*c1";
+        else if (channels == 2)
+        {
+            leftWeights = [1, 0];
+            rightWeights = [0, 1];
+        }
+        else
+        {
+            leftWeights = new double[channels];
+            rightWeights = new double[channels];
+            for (var i = 0; i < channels; i++)
+            {
+                (leftWeights[i], rightWeights[i]) = i switch
+                {
+                    0 => (1, 0),
+                    1 => (0, 1),
+                    2 => (0.707, 0.707),
+                    3 => (0.5, 0.5),
+                    4 => (0.707, 0),
+                    5 => (0, 0.707),
+                    6 => (0.5, 0),
+                    7 => (0, 0.5),
+                    _ => i % 2 == 0 ? (0.5, 0) : (0, 0.5),
+                };
+            }
+        }
+        static string Sum(List<string> terms) => terms.Count == 0 ? "0*c0" : string.Join("+", terms);
+        if (mono)
+        {
+            var terms = new List<string>();
+            for (var i = 0; i < channels; i++)
+            {
+                var weight = (left * leftWeights[i] + right * rightWeights[i]) * 0.5;
+                if (weight != 0) terms.Add($"{N(weight)}*c{i}");
+            }
+            return $"pan=mono|c0={Sum(terms)}";
+        }
+        var leftTerms = new List<string>();
+        var rightTerms = new List<string>();
+        for (var i = 0; i < channels; i++)
+        {
+            if (leftWeights[i] != 0) leftTerms.Add($"{N(left * leftWeights[i])}*c{i}");
+            if (rightWeights[i] != 0) rightTerms.Add($"{N(right * rightWeights[i])}*c{i}");
+        }
+        return $"pan=stereo|c0={Sum(leftTerms)}|c1={Sum(rightTerms)}";
     }
 
     public static async Task<string> ConvertChannels(string file, bool mono, double left, double right, OperationContext context)
     {
-        var info = await MediaProbe.Info(file);
+        context.Cancellation.ThrowIfCancellationRequested();
+        var info = await MediaProbe.Info(file, context.Cancellation);
         if (!info.HasAudio) throw new AdawatException("Choose Mono or Stereo for a file with an audio track.");
         var args = new List<string> { "-map", "0:v?", "-map", "0:a:0", "-map_metadata", "0", "-af", ChannelFilter(info, mono, left, right) };
         if (info.HasVideo) args.AddRange(["-c:v", "copy"]);
@@ -231,11 +302,23 @@ public static class MediaTools
         return output;
     }
 
-    public static string BleepFilter(IReadOnlyList<(double Start, double End)> ranges, double duration)
+    /// <summary>The bleep filter graph. <paramref name="offset"/> and <paramref name="length"/> preview a slice of the file,
+    /// shifting the ranges so the filter's timestamps (which start at zero) still line up.</summary>
+    public static string BleepFilter(IReadOnlyList<(double Start, double End)> ranges, double duration, double offset = 0, double? length = null)
     {
-        var windows = string.Join("+", ranges.Select(r => $"between(t\\,{N(r.Start)}\\,{N(r.End)})"));
+        var window = length ?? duration;
+        var end = offset + window;
+        var active = new List<(double Start, double End)>();
+        foreach (var range in ranges)
+        {
+            var start = Math.Max(range.Start, offset) - offset;
+            var stop = Math.Min(range.End, end) - offset;
+            if (stop - start > 0.001) active.Add((Math.Clamp(start, 0, window), Math.Clamp(stop, 0, window)));
+        }
+        if (active.Count == 0) return "[0:a:0]aresample=48000[a]";
+        var windows = string.Join("+", active.Select(r => $"between(t\\,{N(r.Start)}\\,{N(r.End)})"));
         return $"[0:a:0]aresample=48000,volume=0:enable='{windows}'[muted];"
-             + $"sine=frequency=1000:sample_rate=48000:duration={N(duration)},volume=0.3,volume=0:enable='not({windows})'[tone];"
+             + $"sine=frequency=1000:sample_rate=48000:duration={N(window)},volume=0.3,volume=0:enable='not({windows})'[tone];"
              + "[muted][tone]amix=inputs=2:duration=first:normalize=0[a]";
     }
 
@@ -243,7 +326,8 @@ public static class MediaTools
     public static async Task<string> Bleep(string file, IReadOnlyList<(double Start, double End)> ranges, OperationContext? context, string? target = null)
     {
         if (ranges.Count == 0) throw new AdawatException("Add at least one bleep range.");
-        var info = await MediaProbe.Info(file);
+        context?.Cancellation.ThrowIfCancellationRequested();
+        var info = await MediaProbe.Info(file, context?.Cancellation ?? default);
         if (!info.HasAudio) throw new AdawatException("This file has no audio track.");
         var ext = target != null ? FileKinds.Ext(target) : FileKinds.Ext(file);
         var output = target ?? Output.PathFor(file, ext, "bleeped");

@@ -19,6 +19,8 @@ public sealed record MediaInfo
     public int Height { get; init; }
     public double FrameRate { get; init; }
     public long FileSize { get; init; }
+    /// <summary>Display rotation in degrees as ffprobe reports it (clockwise turns are negative).</summary>
+    public int Rotation { get; init; }
 
     public bool HasVideo => VideoCodec != null;
     public bool HasAudio => AudioCodec != null;
@@ -28,12 +30,13 @@ public sealed record MediaInfo
 
 public static class MediaProbe
 {
-    public static async Task<MediaInfo> Info(string path)
+    public static async Task<MediaInfo> Info(string path, CancellationToken cancellation = default)
     {
+        cancellation.ThrowIfCancellationRequested();
         var size = File.Exists(path) ? new FileInfo(path).Length : 0;
         var ffprobe = ProcessRunner.Find("ffprobe");
-        if (ffprobe == null) return await FromReport(path, size);
-        var result = await ProcessRunner.Run(ffprobe, ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", path]);
+        if (ffprobe == null) return await FromReport(path, size, cancellation);
+        var result = await ProcessRunner.Run(ffprobe, ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", path], cancellation: cancellation);
         if (result.ExitCode != 0) return new MediaInfo { FileSize = size };
         using var json = JsonDocument.Parse(result.Output);
         var root = json.RootElement;
@@ -44,6 +47,7 @@ public static class MediaProbe
         int width = 0, height = 0, bits = 0, channels = 0;
         double rate = 0;
         var deep = false;
+        var rotation = 0;
         if (root.TryGetProperty("streams", out var streams))
         {
             foreach (var stream in streams.EnumerateArray())
@@ -60,7 +64,8 @@ public static class MediaProbe
                     var transfer = stream.TryGetProperty("color_transfer", out var t) ? t.GetString() ?? "" : "";
                     deep = pix.Contains("10") || pix.Contains("12") || transfer is "smpte2084" or "arib-std-b67" || codec == "prores";
                     if (stream.TryGetProperty("avg_frame_rate", out var fr)) rate = Fraction(fr.GetString());
-                    if (Rotation(stream) is 90 or 270 or -90 or -270) (width, height) = (height, width);
+                    rotation = Rotation(stream);
+                    if (rotation is 90 or 270 or -90 or -270) (width, height) = (height, width);
                     if (duration <= 0 && stream.TryGetProperty("duration", out var sd))
                         double.TryParse(sd.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out duration);
                 }
@@ -76,15 +81,15 @@ public static class MediaProbe
         return new MediaInfo
         {
             Duration = duration, VideoCodec = video, AudioCodec = audio, AudioBits = bits, AudioChannels = channels,
-            IsHighDepth = deep, Width = width, Height = height, FrameRate = rate, FileSize = size,
+            IsHighDepth = deep, Width = width, Height = height, FrameRate = rate, FileSize = size, Rotation = rotation,
         };
     }
 
     /// <summary>Without ffprobe: parses the "Duration:" and "Stream #0:0: Video: h264 …" lines ffmpeg prints for its input.</summary>
-    private static async Task<MediaInfo> FromReport(string path, long size)
+    private static async Task<MediaInfo> FromReport(string path, long size, CancellationToken cancellation = default)
     {
         if (ProcessRunner.Find("ffmpeg") == null) return new MediaInfo { FileSize = size };
-        var report = await FFmpeg.Report(["-i", path]);
+        var report = await FFmpeg.Report(["-i", path], cancellation);
         double duration = 0;
         var d = System.Text.RegularExpressions.Regex.Match(report, @"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)");
         if (d.Success) duration = int.Parse(d.Groups[1].Value) * 3600 + int.Parse(d.Groups[2].Value) * 60 + double.Parse(d.Groups[3].Value, CultureInfo.InvariantCulture);
@@ -116,7 +121,7 @@ public static class MediaProbe
         return new MediaInfo
         {
             Duration = duration, VideoCodec = video, AudioCodec = audio, AudioBits = bits, AudioChannels = channels,
-            IsHighDepth = deep, Width = width, Height = height, FrameRate = rate, FileSize = size,
+            IsHighDepth = deep, Width = width, Height = height, FrameRate = rate, FileSize = size, Rotation = rotation,
         };
     }
 
@@ -217,6 +222,7 @@ public static class FFmpeg
     /// <summary>A complete argument list (several inputs, filter graphs).</summary>
     public static async Task Run(IEnumerable<string> arguments, double duration, Action<double>? progress, CancellationToken cancellation = default)
     {
+        cancellation.ThrowIfCancellationRequested();
         var ffmpeg = ProcessRunner.Require("ffmpeg");
         var result = await ProcessRunner.Run(ffmpeg, [.. Prefix, .. arguments], line =>
         {
@@ -233,22 +239,31 @@ public static class FFmpeg
     /// <summary>Runs ffmpeg and returns its raw standard output (for decoded samples).</summary>
     public static async Task<byte[]> Capture(IEnumerable<string> arguments, CancellationToken cancellation = default)
     {
+        cancellation.ThrowIfCancellationRequested();
         var ffmpeg = ProcessRunner.Require("ffmpeg");
         var info = new System.Diagnostics.ProcessStartInfo(ffmpeg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in (string[])["-hide_banner", "-nostdin", "-loglevel", "error", .. arguments]) info.ArgumentList.Add(argument);
         using var process = System.Diagnostics.Process.Start(info)!;
         _ = process.StandardError.ReadToEndAsync();
         using var memory = new MemoryStream();
-        await process.StandardOutput.BaseStream.CopyToAsync(memory, cancellation);
-        await process.WaitForExitAsync(cancellation);
+        try
+        {
+            await process.StandardOutput.BaseStream.CopyToAsync(memory, cancellation);
+            await process.WaitForExitAsync(cancellation);
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            throw;
+        }
         return memory.ToArray();
     }
 
     /// <summary>Runs ffmpeg and returns what it printed on standard error (filters such as loudnorm report there).</summary>
-    public static async Task<string> Report(IEnumerable<string> arguments)
+    public static async Task<string> Report(IEnumerable<string> arguments, CancellationToken cancellation = default)
     {
         var ffmpeg = ProcessRunner.Require("ffmpeg");
-        var result = await ProcessRunner.Run(ffmpeg, ["-hide_banner", "-nostdin", .. arguments]);
+        var result = await ProcessRunner.Run(ffmpeg, ["-hide_banner", "-nostdin", .. arguments], cancellation: cancellation);
         return result.Error;
     }
 

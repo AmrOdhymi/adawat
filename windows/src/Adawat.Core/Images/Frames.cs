@@ -1,3 +1,4 @@
+using Adawat.Core.Media;
 using ImageMagick;
 using ImageMagick.Drawing;
 
@@ -15,7 +16,7 @@ public abstract record FrameBackground
     public sealed record Solid(Rgb Color) : FrameBackground;
     public sealed record Picture(string Path) : FrameBackground;
     /// <summary>The photo itself, enlarged and blurred behind it.</summary>
-    public sealed record Blurred : FrameBackground;
+    public sealed record Blurred(double Strength = 0.5) : FrameBackground;
 
     /// <summary>Two-stop diagonal gradients, warm to cool.</summary>
     public static readonly Rgb[][] Gradients =
@@ -128,9 +129,11 @@ public static class Frames
             }
             default:
             {
+                var strength = Math.Clamp(((FrameBackground.Blurred)background).Strength, 0, 1);
+                var downscale = Math.Max(2, (int)Math.Round(4 + strength * 8));
                 var image = (MagickImage)photo.Clone();
-                image.Resize(Math.Max(width, height) / 8, 0);
-                image.Blur(0, Math.Max(width, height) * 0.04 / 8);
+                image.Resize((uint)Math.Max(2, (int)Math.Max(width, height) / downscale), 0);
+                image.Blur(0, Math.Max(1, Math.Max(width, height) / (double)downscale * (0.01 + strength * 0.06)));
                 image.Modulate(new Percentage(94), new Percentage(115));
                 var filled = Fill(image, width, height);
                 return filled;
@@ -151,21 +154,30 @@ public static class Frames
     public static async Task<IReadOnlyList<string>> Apply(IReadOnlyList<string> files, FrameOptions options, OperationContext context)
     {
         var outputs = new List<string>();
-        for (var index = 0; index < files.Count; index++)
+        try
         {
-            context.Report($"Adding background {index + 1} of {files.Count}");
-            context.Progress((double)index / files.Count);
-            var file = files[index];
-            var format = ImageOps.EditedFormat(file);
-            var output = Output.PathFor(file, format.Ext, "framed");
-            await Task.Run(() =>
+            for (var index = 0; index < files.Count; index++)
             {
-                using var photo = ImageEngine.Load(file);
-                using var framed = Render(photo, options);
-                ImageEngine.Save(framed, format, output, 0.92);
-            });
-            outputs.Add(output);
+                context.Cancellation.ThrowIfCancellationRequested();
+                context.Report($"Adding background {index + 1} of {files.Count}");
+                context.Progress((double)index / files.Count);
+                var file = files[index];
+                var format = ImageOps.EditedFormat(file);
+                var output = Output.PathFor(file, format.Ext, "framed");
+                await Task.Run(() =>
+                {
+                    using var photo = ImageEngine.Load(file);
+                    using var framed = Render(photo, options);
+                    ImageEngine.Save(framed, format, output, 0.92);
+                }, context.Cancellation);
+                outputs.Add(output);
+            }
+            return outputs;
         }
-        return outputs;
+        catch (OperationCanceledException)
+        {
+            foreach (var output in outputs) MediaOps.TryDelete(output);
+            throw;
+        }
     }
 }

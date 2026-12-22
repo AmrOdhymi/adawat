@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Adawat.Core;
 using Adawat.Core.Images;
 using Adawat.Core.Media;
@@ -194,40 +195,51 @@ public static class VisualizerWindow
     }
 }
 
-/// <summary>Convert Audio Channels: each channel's waveform with a solo preview, then mono or stereo with per-side volume.</summary>
+/// <summary>Convert Channels: every channel's waveform with a solo preview, then mono or stereo with per-side volume.</summary>
 public static class ChannelsWindow
 {
     public static Window? Make(IReadOnlyList<string> files) => MediaUI.Open(files, Build, bars: 160);
 
     private static ToolWindow Build(MediaSession media)
     {
+        var video = media.Info.HasVideo;
+        var channels = Math.Max(1, media.Info.AudioChannels);
         var mono = false;
         double left = 1, right = 1;
-        var stereo = media.Info.AudioChannels >= 2;
+        var stereo = channels >= 2;
         var preview = new PreviewPlayer();
-        var window = new ToolWindow("Convert Audio Channels", 480);
+        var closed = false;
+        var window = new ToolWindow("Convert Channels", video ? 600 : 540);
         var stack = new StackPanel();
-        stack.Children.Add(MediaUI.AudioHost(media));
-        stack.Children.Add(UI.Text("Output channel preview", 11, color: Theme.Muted).Pad(0, 0));
+        if (video) stack.Children.Add(MediaUI.Stage(media, 240));
+        else stack.Children.Add(MediaUI.AudioHost(media));
+        var timeline = new Timeline(media, video ? 60 : 72) { Margin = new Thickness(0, 8, 0, 0) };
+        if (video) timeline.Levels = [];
+        stack.Children.Add(timeline);
+        stack.Children.Add(MediaUI.Transport(media, frames: false).Pad(0, 4));
+        stack.Children.Add(UI.Divider());
+        stack.Children.Add(UI.Text("Channel previews", 11, color: Theme.Muted).Pad(0, 4));
         var waves = new List<Timeline>();
         var soloButtons = new List<Button>();
-        for (var channel = 0; channel < (stereo ? 2 : 1); channel++)
+        string[] names = channels == 1 ? ["M"] : ["L", "R", "C", "LFE", "Ls", "Rs", "Lb", "Rb"];
+        for (var channel = 0; channel < channels; channel++)
         {
             var index = channel;
-            var row = new Grid { Margin = new Thickness(0, 8, 0, 0) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
+            var row = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
-            var badge = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Background = Theme.AccentSoft, HorizontalAlignment = HorizontalAlignment.Left,
-                                     Child = new TextBlock { Text = channel == 0 ? (stereo ? "L" : "M") : "R", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Theme.Ink, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+            var name = channel < names.Length ? names[channel] : $"C{channel + 1}";
+            var badge = new Border { Width = 30, Height = 24, CornerRadius = new CornerRadius(12), Background = Theme.AccentSoft, HorizontalAlignment = HorizontalAlignment.Left,
+                                     Child = new TextBlock { Text = name, FontSize = name.Length > 2 ? 8.5 : 10, FontWeight = FontWeights.SemiBold, Foreground = Theme.Ink, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
             row.Children.Add(badge);
-            var wave = new Timeline(media, 44) { Levels = [], WaveBrush = Theme.InkTint(0x59), ShowPlayhead = false };
-            wave.Pressed = (_, _) => true;
-            wave.Dragged = _ => { };
+            var wave = new Timeline(media, 40) { Levels = [], WaveBrush = Theme.InkTint(0x59), ShowPlayhead = false };
+            wave.Pressed = (t, _) => { media.Seek(t); return true; };
+            wave.Dragged = t => media.Seek(t);
             Grid.SetColumn(wave, 1);
             row.Children.Add(wave);
             waves.Add(wave);
-            var solo = UI.IconButton("", () => preview.Toggle($"solo{index}", token =>
+            var solo = UI.IconButton("\uE768", () => preview.Toggle($"solo{index}", token =>
                 MediaTools.PreviewAudio(media.File, MediaTools.ChannelFilter(media.Info, true, 1, 1, index), false, token, media.Current, 10)), "Play this channel on its own", 28);
             solo.HorizontalAlignment = HorizontalAlignment.Right;
             Grid.SetColumn(solo, 2);
@@ -235,36 +247,61 @@ public static class ChannelsWindow
             soloButtons.Add(solo);
             stack.Children.Add(row);
         }
+        void PlayOutput(bool restart)
+        {
+            var render = OutputRender();
+            if (restart) preview.Restart("output", render);
+            else preview.Toggle("output", render);
+        }
+        Func<CancellationToken, Task<string>> OutputRender()
+        {
+            var filter = MediaTools.ChannelFilter(media.Info, mono, left, right);
+            var start = media.Current;
+            return token => MediaTools.PreviewAudio(media.File, filter, false, token, start, 10);
+        }
+        var pendingOutput = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        pendingOutput.Tick += (_, _) =>
+        {
+            pendingOutput.Stop();
+            if (preview.Playing == "output") PlayOutput(restart: true);
+        };
+        void ScheduleOutput()
+        {
+            if (preview.Playing != "output") return;
+            pendingOutput.Stop();
+            pendingOutput.Start();
+        }
         stack.Children.Add(UI.Divider());
-        stack.Children.Add(UI.Row("Output", UI.Segmented([(true, "Mono"), (false, "Stereo")], false, v => mono = v), 36));
+        stack.Children.Add(UI.Row("Output", UI.Segmented([(true, "Mono"), (false, "Stereo")], false, v => { mono = v; ScheduleOutput(); }), 36));
         string Percent(double v) => L10n.T($"{Math.Round(v * 100)}%");
-        stack.Children.Add(UI.Row("Left volume", UI.Slider(0, 1.5, 1, v => left = v, Percent, width: 200)));
-        stack.Children.Add(UI.Row("Right volume", UI.Slider(0, 1.5, 1, v => right = v, Percent, width: 200)));
-        var playOutput = UI.Button("Play Output", () => preview.Toggle("output", token =>
-            MediaTools.PreviewAudio(media.File, MediaTools.ChannelFilter(media.Info, mono, left, right), false, token, media.Current, 10)), icon: "");
+        stack.Children.Add(UI.Row("Left volume", UI.Slider(0, 1.5, 1, v => { left = v; ScheduleOutput(); }, Percent, width: 200)));
+        stack.Children.Add(UI.Row("Right volume", UI.Slider(0, 1.5, 1, v => { right = v; ScheduleOutput(); }, Percent, width: 200)));
+        var playOutput = UI.Button("Play Output", () => PlayOutput(restart: false), icon: "\uE768");
         stack.Children.Add(UI.Row("Preview", playOutput, 36));
         preview.Changed += () =>
         {
-            for (var i = 0; i < soloButtons.Count; i++) ((TextBlock)soloButtons[i].Content).Text = preview.Playing == $"solo{i}" ? "" : "";
+            for (var i = 0; i < soloButtons.Count; i++) ((TextBlock)soloButtons[i].Content).Text = preview.Playing == $"solo{i}" ? "\uE71A" : "\uE768";
             var content = (StackPanel)playOutput.Content;
-            ((TextBlock)content.Children[0]).Text = preview.Playing == "output" ? "" : "";
+            ((TextBlock)content.Children[0]).Text = preview.Playing == "output" ? "\uE71A" : "\uE768";
             ((TextBlock)content.Children[^1]).Text = L10n.T(preview.Playing == "output" ? "Stop" : "Play Output");
         };
-        window.Closed += (_, _) => preview.Dispose();
+        window.Closed += (_, _) => { closed = true; pendingOutput.Stop(); preview.Dispose(); };
         window.Loaded += async (_, _) =>
         {
-            waves[0].Levels = await Task.Run(() => MediaOps.Waveform(media.File, 160, stereo ? 0 : null));
-            waves[0].InvalidateVisual();
-            if (!stereo) return;
-            waves[1].Levels = await Task.Run(() => MediaOps.Waveform(media.File, 160, 1));
-            waves[1].InvalidateVisual();
+            for (var channel = 0; channel < channels; channel++)
+            {
+                if (closed) return;
+                var index = channel;
+                waves[index].Levels = await Task.Run(() => MediaOps.Waveform(media.File, 160, channels > 1 ? index : null));
+                waves[index].InvalidateVisual();
+            }
         };
         window.Body = stack;
         var apply = UI.Button("Apply", () =>
         {
             var (m, l, r) = (mono, left, right);
             window.Close();
-            Runner.Run("Convert Audio Channels", [media.File], async (f, c) => [await MediaTools.ConvertChannels(f[0], m, l, r, c)]);
+            Runner.Run("Convert Channels", [media.File], async (f, c) => [await MediaTools.ConvertChannels(f[0], m, l, r, c)]);
         }, primary: true);
         apply.IsDefault = true;
         window.Trailing(apply);
@@ -326,14 +363,24 @@ public static class BleepWindow
         ends.Children.Add(total);
         lanes.Children.Add(ends);
         stack.Children.Add(grid);
-        stack.Children.Add(UI.Caption("Drag across the Bleep layer to add a section, then drag a section or either edge to adjust it. Delete removes the selected one.").Pad(0, 6));
+        stack.Children.Add(UI.Caption("Drag across the Bleep layer to add a section, then drag a section or either edge to adjust it. Delete removes the selected one. Click the waveform to move the start point; With Bleeps previews 12 seconds from there.").Pad(0, 6));
         stack.Children.Add(UI.Divider());
+        var previewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         var original = UI.Button("Original", () => preview.Toggle("original", _ => Task.FromResult(media.File)));
-        var bleeped = UI.Button("With Bleeps", () =>
+        Func<CancellationToken, Task<string>> RenderBleeped()
         {
-            var ranges = sections.Select(s => (s.Start, s.End)).ToList();
-            preview.Toggle("bleeped", token => MediaTools.PreviewAudio(media.File, MediaTools.BleepFilter(ranges, media.Duration), true, token));
-        }, icon: "");
+            var offset = Math.Clamp(media.Current, 0, Math.Max(0, media.Duration - 0.5));
+            var length = Math.Min(12, Math.Max(0.5, media.Duration - offset));
+            var ranges = sections.Select(s => (s.Start, s.End)).OrderBy(r => r.Start).ToList();
+            var filter = MediaTools.BleepFilter(ranges, media.Duration, offset, length);
+            return token => MediaTools.PreviewAudio(media.File, filter, true, token, offset, length);
+        }
+        var bleeped = UI.Button("With Bleeps", () => preview.Toggle("bleeped", RenderBleeped()), icon: "\uE768");
+        previewTimer.Tick += (_, _) =>
+        {
+            previewTimer.Stop();
+            if (preview.Playing == "bleeped") preview.Restart("bleeped", RenderBleeped());
+        };
         var previews = new StackPanel { Orientation = Orientation.Horizontal };
         previews.Children.Add(original);
         previews.Children.Add(new Border { Width = 6 });
@@ -347,6 +394,7 @@ public static class BleepWindow
             count.Text = L10n.T($"{sections.Count}");
             reset.IsEnabled = save.IsEnabled = bleeped.IsEnabled = sections.Count > 0;
             layer.InvalidateVisual();
+            if (preview.Playing == "bleeped") { previewTimer.Stop(); previewTimer.Start(); }
         }
         var trackBrush = Theme.InkTint(0x0D);
         layer.Overlay = (dc, w, h) =>
@@ -433,7 +481,7 @@ public static class BleepWindow
             ((TextBlock)content.Children[0]).Text = preview.Playing == "bleeped" ? "" : "";
             ((TextBlock)content.Children[^1]).Text = L10n.T(preview.Playing == "bleeped" ? "Stop" : "With Bleeps");
         };
-        window.Closed += (_, _) => preview.Dispose();
+        window.Closed += (_, _) => { previewTimer.Stop(); preview.Dispose(); };
         save.Click += (_, _) =>
         {
             var ranges = sections.Select(s => (s.Start, s.End)).OrderBy(r => r.Start).ToList();

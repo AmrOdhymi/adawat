@@ -31,6 +31,7 @@ public static class Catalog
         ToolWindows.Register("frames", FramesWindow.Make);
         ToolWindows.Register("split", SplitWindow.Make);
         ToolWindows.Register("redact-video", RedactVideoWindow.Make);
+        ToolWindows.Register("rotate-video", RotateVideoWindow.Make);
         ToolWindows.Register("join", OrderWindow.JoinVideos);
 
         // Audio

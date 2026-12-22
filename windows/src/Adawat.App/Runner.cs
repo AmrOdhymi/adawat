@@ -25,11 +25,13 @@ public static class Runner
         if (ShuttingDown) return;
         var hud = Hud.Shared;
         var ownsFeedback = operation.OwnsFeedback;
-        if (!ownsFeedback) hud.ShowMessage($"{operation.Title}…", Hud.Style.Working);
+        using var cancellation = new CancellationTokenSource();
+        if (!ownsFeedback) hud.ShowCancelable($"{operation.Title}…", cancellation.Cancel);
         var dispatcher = Application.Current.Dispatcher;
         var context = new OperationContext(
             text => { if (!ShuttingDown) dispatcher.BeginInvoke(() => hud.Update(text)); },
-            fraction => { if (!ShuttingDown) dispatcher.BeginInvoke(() => hud.SetProgress(fraction)); });
+            fraction => { if (!ShuttingDown) dispatcher.BeginInvoke(() => hud.SetProgress(fraction)); },
+            cancellation.Token);
         try
         {
             var outputs = await Task.Run(() => operation.Run(files, context));
@@ -45,9 +47,15 @@ public static class Runner
             Sounds.Done();
             if (operation.ProducesFiles && outputs.Count > 0 && Settings.Current.ShowResultsInFloat) Floats.ShowResults(outputs);
         }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            Log.Write($"{operation.Id} cancelled");
+            if (!ShuttingDown && !ownsFeedback) hud.ShowMessage("Cancelled", Hud.Style.Cancelled);
+        }
         catch (Exception e)
         {
             Log.Write($"{operation.Id} failed: {e}");
+            if (ShuttingDown || ownsFeedback) return;
             hud.ShowMessage(e is AdawatException ? e.Message : L10n.T("Something went wrong: ") + e.Message, Hud.Style.Failure);
             Sounds.Failed();
         }

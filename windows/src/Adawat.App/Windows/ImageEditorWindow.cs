@@ -81,6 +81,7 @@ public sealed class ImageEditorWindow
     private readonly List<Border> _annotationDots = [];
 
     private bool _redactBlur;
+    private double _redactStrength = 0.5;
     private TextBlock _redactHint = null!;
 
     private TextBox _cropW = null!;
@@ -89,6 +90,7 @@ public sealed class ImageEditorWindow
     private bool _cropTouched;
 
     private FrameOptions _frame = new();
+    private double _frameBlurStrength = 0.5;
     private bool _frameEnabled;
     private ToggleButton _frameSwitch = null!;
     private bool _syncingFrame;
@@ -350,13 +352,17 @@ public sealed class ImageEditorWindow
     private void BuildRedactPanel()
     {
         _redactHint = UI.Caption("Draw rectangles over the areas to hide. Drag a box to move it, or its corners to resize.");
+        var strengthRow = UI.Row("Blur strength", UI.Slider(0, 100, _redactStrength * 100, v => _redactStrength = v / 100, v => L10n.T($"{Math.Round(v)}%")), 34);
+        strengthRow.Visibility = _redactBlur ? Visibility.Visible : Visibility.Collapsed;
         _redactPanel.Children.Add(UI.Row("Style", UI.Segmented([(false, "Solid"), (true, "Blur")], false, v =>
         {
             _redactBlur = v;
+            strengthRow.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
             _redactEditor.Fill = v ? new SolidColorBrush(Color.FromArgb(0x99, 0x80, 0x80, 0x80)) : new SolidColorBrush(Color.FromArgb(0xEE, 0, 0, 0));
             _redactHint.Text = L10n.T(v ? "Blur softens details. Use Solid for sensitive information." : "Draw rectangles over the areas to hide. Drag a box to move it, or its corners to resize.");
             _redactEditor.Draw();
         })).Pad(0, 6));
+        _redactPanel.Children.Add(strengthRow);
         var detect = new StackPanel { Orientation = Orientation.Horizontal };
         detect.Children.Add(UI.Button("Faces", () => DetectRedactions(true), icon: "\uE77B"));
         detect.Children.Add(UI.Button("Text", () => DetectRedactions(false), icon: "\uE8D2").Pad(6, 0));
@@ -398,6 +404,12 @@ public sealed class ImageEditorWindow
         _backgroundPanel.Children.Add(_frameSwitch.Pad(0, 6));
 
         var swatches = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var blurRow = UI.Row("Blur strength", UI.Slider(0, 100, _frameBlurStrength * 100, v =>
+        {
+            _frameBlurStrength = v / 100;
+            if (_frame.Background is FrameBackground.Blurred) { _frame = _frame with { Background = new FrameBackground.Blurred(_frameBlurStrength) }; FrameEdited(); }
+        }, v => L10n.T($"{Math.Round(v)}%")), 34);
+        blurRow.Visibility = _frame.Background is FrameBackground.Blurred ? Visibility.Visible : Visibility.Collapsed;
         void Swatch(Brush fill, FrameBackground background, string? glyph = null)
         {
             var dot = new Border
@@ -414,7 +426,9 @@ public sealed class ImageEditorWindow
                     if (dialog.ShowDialog() != true) return;
                     background = new FrameBackground.Picture(dialog.FileName);
                 }
+                if (background is FrameBackground.Blurred) background = new FrameBackground.Blurred(_frameBlurStrength);
                 _frame = _frame with { Background = background };
+                blurRow.Visibility = background is FrameBackground.Blurred ? Visibility.Visible : Visibility.Collapsed;
                 FrameEdited();
             };
             swatches.Children.Add(dot);
@@ -427,10 +441,11 @@ public sealed class ImageEditorWindow
         }
         foreach (var color in FrameBackground.Solids)
             Swatch(new SolidColorBrush(Color.FromRgb((byte)(color.R * 255), (byte)(color.G * 255), (byte)(color.B * 255))), new FrameBackground.Solid(color));
-        Swatch(Brushes.White, new FrameBackground.Blurred(), "\uE727");
+        Swatch(Brushes.White, new FrameBackground.Blurred(_frameBlurStrength), "\uE727");
         Swatch(Brushes.White, new FrameBackground.Picture(""), "\uEB9F");
 
         _backgroundPanel.Children.Add(UI.Row("Background", swatches));
+        _backgroundPanel.Children.Add(blurRow);
         _backgroundPanel.Children.Add(UI.Row("Padding", UI.Slider(0, 600, _frame.Padding, v => { _frame = _frame with { Padding = v }; FrameEdited(); }, v => $"{Math.Round(v)} px")));
         _backgroundPanel.Children.Add(UI.Row("Corners", UI.Slider(0, 200, _frame.Corners, v => { _frame = _frame with { Corners = v }; FrameEdited(); }, v => $"{Math.Round(v)} px")));
         _backgroundPanel.Children.Add(UI.Row("Shadow", UI.Slider(0, 120, _frame.Shadow, v => { _frame = _frame with { Shadow = v }; FrameEdited(); }, v => $"{Math.Round(v)} px")));
@@ -556,6 +571,7 @@ public sealed class ImageEditorWindow
                 break;
             case EditorTab.Background:
                 _frame = new FrameOptions();
+                _frameBlurStrength = 0.5;
                 _frameEnabled = false;
                 BuildBackgroundPanel();
                 SchedulePreview();
@@ -728,7 +744,7 @@ public sealed class ImageEditorWindow
 
     private static void ApplyRedactions(MagickImage image, Snapshot state)
     {
-        if (state.Redactions.Count > 0) ImageRedaction.Apply(image, state.Redactions, state.RedactBlur, state.RedactColor);
+        if (state.Redactions.Count > 0) ImageRedaction.Apply(image, state.Redactions, state.RedactBlur, state.RedactColor, state.RedactStrength);
     }
 
     private static void ApplyAnnotations(MagickImage image, IReadOnlyList<Annotation> annotations)
@@ -785,7 +801,7 @@ public sealed class ImageEditorWindow
 
     private sealed record Snapshot(
         PhotoAdjustments Adjustments,
-        IReadOnlyList<ImageRedaction.Box> Redactions, bool RedactBlur, Rgb RedactColor,
+        IReadOnlyList<ImageRedaction.Box> Redactions, bool RedactBlur, Rgb RedactColor, double RedactStrength,
         IReadOnlyList<Annotation> Annotations,
         Rect Crop, bool CropTouched, (int Width, int Height)? ExactSize,
         FrameOptions Frame, bool FrameEnabled)
@@ -800,7 +816,7 @@ public sealed class ImageEditorWindow
         return new Snapshot(
             _adjustments.Copy(),
             _redactEditor.Boxes.Select(b => new ImageRedaction.Box(b.Rect.X, b.Rect.Y, b.Rect.Width, b.Rect.Height)).ToList(),
-            _redactBlur, RedactInk,
+            _redactBlur, RedactInk, _redactStrength,
             _canvas.Annotations.ToList(),
             _cropEditor.Crop, _cropTouched, exact,
             _frame, _frameEnabled);
@@ -826,7 +842,7 @@ public sealed class ImageEditorWindow
             var keepMetadata = true;
             if (state.Redactions.Count > 0)
             {
-                ImageRedaction.Apply(image, state.Redactions, state.RedactBlur, state.RedactColor);
+                ImageRedaction.Apply(image, state.Redactions, state.RedactBlur, state.RedactColor, state.RedactStrength);
                 image.RemoveProfile("exif");
                 image.RemoveProfile("xmp");
                 image.RemoveProfile("iptc");

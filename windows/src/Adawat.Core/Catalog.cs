@@ -186,12 +186,13 @@ public static class Catalog
                 ops.Add(Tool("video.frames", "Save Frames", "Frames", Icons.Camera, NeedsWindow, "frames"));
                 ops.Add(Tool("video.split", "Split Video", "Split", Icons.Split, NeedsWindow, "split"));
                 ops.Add(Tool("video.redact", "Redact Video", "Redact", Icons.Redact, NeedsWindow, "redact-video"));
+                ops.Add(Tool("video.channels", "Convert Channels", "Channels", Icons.Channels, NeedsWindow, "channels"));
             }
             else
             {
                 ops.Add(Tool("video.join", "Join Videos", "Join", Icons.Join, MediaOps.Join, "join"));
             }
-            ops.Add(Tool("video.rotate", "Rotate", null, Icons.Rotate, MediaOps.Rotate));
+            ops.Add(Tool("video.rotate", "Rotate", null, Icons.Rotate, (f, c) => MediaOps.Rotate(f, RotateDirection.Right, c), "rotate-video"));
             ops.Add(Tool("video.mute", "Mute", null, Icons.Mute, MediaOps.Mute));
             ops.Add(Tool("video.normalize", "Normalize Volume", "Normalize", Icons.Volume, MediaOps.Normalize, single ? "normalize" : null));
         }
@@ -205,6 +206,7 @@ public static class Catalog
             {
                 ops.Add(Tool("audio.visualizer", "Audio Visualizer", "Visualizer", Icons.Waveform, NeedsWindow, "visualizer"));
                 ops.Add(Tool("audio.trim", "Trim", null, Icons.Trim, NeedsWindow, "trim"));
+                ops.Add(Tool("audio.speed", "Change Speed", "Speed", Icons.Speed, NeedsWindow, "speed"));
                 ops.Add(Tool("audio.channels", "Convert Channels", "Channels", Icons.Channels, MediaOps.ToMono, "channels"));
                 ops.Add(Tool("audio.bleep", "Bleep Audio", "Bleep", Icons.Bleep, NeedsWindow, "bleep"));
             }

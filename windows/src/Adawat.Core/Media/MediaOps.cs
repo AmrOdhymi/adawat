@@ -1,6 +1,9 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Adawat.Core.Media;
+
+public enum RotateDirection { Right, Left, Half }
 
 public sealed record MediaFormat(string Name, string Ext, bool AudioOnly)
 {
@@ -97,16 +100,25 @@ public static class MediaOps
     public static async Task<IReadOnlyList<string>> Convert(IReadOnlyList<string> files, MediaFormat format, OperationContext context)
     {
         var outputs = new List<string>();
-        for (var index = 0; index < files.Count; index++)
+        try
         {
-            context.Report($"Converting {index + 1} of {files.Count} to {format.Name}");
-            var file = files[index];
-            var info = await MediaProbe.Info(file);
-            var output = Output.PathFor(file, format.Ext);
-            await Encode(file, output, ConversionArguments(format, info), info, context.ProgressFor(index, files.Count), context: context);
-            outputs.Add(output);
+            for (var index = 0; index < files.Count; index++)
+            {
+                context.Cancellation.ThrowIfCancellationRequested();
+                context.Report($"Converting {index + 1} of {files.Count} to {format.Name}");
+                var file = files[index];
+                var info = await MediaProbe.Info(file, context.Cancellation);
+                var output = Output.PathFor(file, format.Ext);
+                await Encode(file, output, ConversionArguments(format, info), info, context.ProgressFor(index, files.Count), context: context);
+                outputs.Add(output);
+            }
+            return outputs;
         }
-        return outputs;
+        catch (OperationCanceledException)
+        {
+            foreach (var output in outputs) TryDelete(output);
+            throw;
+        }
     }
 
     /// <summary>Runs ffmpeg and removes a half-written output if it fails.</summary>
@@ -129,6 +141,11 @@ public static class MediaOps
         try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
+    public static void TryDeleteFolder(string path)
+    {
+        try { if (Directory.Exists(path)) Directory.Delete(path, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
     // MARK: Lossless edits
 
     public static Task<IReadOnlyList<string>> Mute(IReadOnlyList<string> files, OperationContext context) =>
@@ -147,30 +164,58 @@ public static class MediaOps
     private static async Task<IReadOnlyList<string>> StreamCopy(IReadOnlyList<string> files, string suffix, OperationContext context, string[] arguments)
     {
         var outputs = new List<string>();
-        for (var index = 0; index < files.Count; index++)
+        try
         {
-            var file = files[index];
-            var info = await MediaProbe.Info(file);
-            var output = Output.PathFor(file, FileKinds.Ext(file), suffix);
-            await Encode(file, output, arguments, info, context.ProgressFor(index, files.Count), context: context);
-            outputs.Add(output);
+            for (var index = 0; index < files.Count; index++)
+            {
+                context.Cancellation.ThrowIfCancellationRequested();
+                var file = files[index];
+                var info = await MediaProbe.Info(file, context.Cancellation);
+                var output = Output.PathFor(file, FileKinds.Ext(file), suffix);
+                await Encode(file, output, arguments, info, context.ProgressFor(index, files.Count), context: context);
+                outputs.Add(output);
+            }
+            return outputs;
         }
-        return outputs;
+        catch (OperationCanceledException)
+        {
+            foreach (var output in outputs) TryDelete(output);
+            throw;
+        }
     }
 
-    /// <summary>Turns the video 90° clockwise by changing its display rotation, without re-encoding.</summary>
-    public static async Task<IReadOnlyList<string>> Rotate(IReadOnlyList<string> files, OperationContext context)
+    /// <summary>Turns the video by <paramref name="direction"/> by changing its display rotation, without re-encoding.
+    /// The turn is applied to the rotation the file already has.</summary>
+    public static Task<IReadOnlyList<string>> Rotate(IReadOnlyList<string> files, OperationContext context) =>
+        Rotate(files, RotateDirection.Right, context);
+
+    public static async Task<IReadOnlyList<string>> Rotate(IReadOnlyList<string> files, RotateDirection direction, OperationContext context)
     {
         var outputs = new List<string>();
-        foreach (var file in files)
+        var delta = direction switch { RotateDirection.Right => -90, RotateDirection.Left => 90, _ => 180 };
+        try
         {
-            var info = await MediaProbe.Info(file);
-            var output = Output.PathFor(file, FileKinds.Ext(file), "rotated");
-            await Encode(file, output, ["-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0", "-c", "copy"], info, null,
-                         ["-display_rotation:v:0", "-90"], context);
-            outputs.Add(output);
+            for (var index = 0; index < files.Count; index++)
+            {
+                context.Cancellation.ThrowIfCancellationRequested();
+                var file = files[index];
+                var info = await MediaProbe.Info(file, context.Cancellation);
+                if (!info.HasVideo) throw new AdawatException($"{Path.GetFileName(file)} has no video track");
+                var output = Output.PathFor(file, FileKinds.Ext(file), "rotated");
+                // The display matrix is replaced, not added to; work out the absolute angle we want.
+                var target = ((info.Rotation + delta) % 360 + 360) % 360;
+                if (target > 180) target -= 360;
+                await Encode(file, output, ["-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0", "-c", "copy"], info, null,
+                             ["-display_rotation:v:0", target.ToString(CultureInfo.InvariantCulture)], context);
+                outputs.Add(output);
+            }
+            return outputs;
         }
-        return outputs;
+        catch (OperationCanceledException)
+        {
+            foreach (var output in outputs) TryDelete(output);
+            throw;
+        }
     }
 
     // MARK: Join
@@ -258,8 +303,9 @@ public static class MediaOps
     {
         var ext = FileKinds.Ext(file);
         var output = Output.PathFor(file, ext, "trimmed");
-        var info = await MediaProbe.Info(file);
+        var info = await MediaProbe.Info(file, context.Cancellation);
         var length = Math.Max(0.05, end - start);
+        if (trimSilence && info.HasVideo) throw new AdawatException("Trim silent ends is available for audio files only.");
         string[] window = ["-ss", FFmpeg.Seconds(start), "-t", FFmpeg.Seconds(length)];
         if (trimSilence)
         {
@@ -328,13 +374,14 @@ public static class MediaOps
         var outputs = new List<string>();
         for (var index = 0; index < files.Count; index++)
         {
+            context.Cancellation.ThrowIfCancellationRequested();
             var file = files[index];
             context.Report($"Measuring loudness {index + 1} of {files.Count}");
-            var info = await MediaProbe.Info(file);
+            var info = await MediaProbe.Info(file, context.Cancellation);
             if (!info.HasAudio) throw new AdawatException($"{Path.GetFileName(file)} has no audio track");
             var target = $"I={Num(integrated)}:TP={Num(peak)}:LRA={Num(range)}";
             var filter = $"loudnorm={target}";
-            if (await MeasureLoudness(file, target) is { } m)
+            if (await MeasureLoudness(file, target, context.Cancellation) is { } m)
                 filter += $":measured_I={m.I}:measured_TP={m.Tp}:measured_LRA={m.Lra}:measured_thresh={m.Thresh}:offset={m.Offset}:linear=true";
             context.Report($"Normalizing {index + 1} of {files.Count}");
             var ext = FileKinds.Ext(file);
@@ -344,7 +391,15 @@ public static class MediaOps
             // loudnorm works at 192 kHz internally; return to a standard rate.
             args.AddRange(["-ar", "48000"]);
             var output = Output.PathFor(file, ext, "normalized");
-            await Encode(file, output, args, info, context.ProgressFor(index, files.Count), context: context);
+            try
+            {
+                await Encode(file, output, args, info, context.ProgressFor(index, files.Count), context: context);
+            }
+            catch (OperationCanceledException)
+            {
+                foreach (var done in outputs) TryDelete(done);
+                throw;
+            }
             outputs.Add(output);
         }
         return outputs;
@@ -352,9 +407,9 @@ public static class MediaOps
 
     private static string Num(double value) => value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
 
-    public static async Task<Loudness?> MeasureLoudness(string file, string target = "I=-16:TP=-1.5:LRA=11")
+    public static async Task<Loudness?> MeasureLoudness(string file, string target = "I=-16:TP=-1.5:LRA=11", CancellationToken cancellation = default)
     {
-        var report = await FFmpeg.Report(["-i", file, "-vn", "-af", $"loudnorm={target}:print_format=json", "-f", "null", "-"]);
+        var report = await FFmpeg.Report(["-i", file, "-vn", "-af", $"loudnorm={target}:print_format=json", "-f", "null", "-"], cancellation);
         var start = report.LastIndexOf('{');
         var end = report.LastIndexOf('}');
         if (start < 0 || end < start) return null;
@@ -371,35 +426,53 @@ public static class MediaOps
     public static async Task<IReadOnlyList<string>> ToMono(IReadOnlyList<string> files, OperationContext context)
     {
         var outputs = new List<string>();
-        for (var index = 0; index < files.Count; index++)
+        try
         {
-            var file = files[index];
-            var info = await MediaProbe.Info(file);
-            if (!info.HasAudio) throw new AdawatException($"{Path.GetFileName(file)} has no audio track");
-            var args = new List<string> { "-map", "0:v?", "-map", "0:a", "-map_metadata", "0", "-ac", "1" };
-            if (info.HasVideo) args.AddRange(["-c:v", "copy"]);
-            args.AddRange(AudioCodec(FileKinds.Ext(file), info.AudioBits >= 24));
-            var output = Output.PathFor(file, FileKinds.Ext(file), "mono");
-            await Encode(file, output, args, info, context.ProgressFor(index, files.Count), context: context);
-            outputs.Add(output);
+            for (var index = 0; index < files.Count; index++)
+            {
+                context.Cancellation.ThrowIfCancellationRequested();
+                var file = files[index];
+                var info = await MediaProbe.Info(file, context.Cancellation);
+                if (!info.HasAudio) throw new AdawatException($"{Path.GetFileName(file)} has no audio track");
+                var args = new List<string> { "-map", "0:v?", "-map", "0:a", "-map_metadata", "0", "-ac", "1" };
+                if (info.HasVideo) args.AddRange(["-c:v", "copy"]);
+                args.AddRange(AudioCodec(FileKinds.Ext(file), info.AudioBits >= 24));
+                var output = Output.PathFor(file, FileKinds.Ext(file), "mono");
+                await Encode(file, output, args, info, context.ProgressFor(index, files.Count), context: context);
+                outputs.Add(output);
+            }
+            return outputs;
         }
-        return outputs;
+        catch (OperationCanceledException)
+        {
+            foreach (var output in outputs) TryDelete(output);
+            throw;
+        }
     }
 
     /// <summary>Cuts leading and trailing silence quieter than -45 dB.</summary>
     public static async Task<IReadOnlyList<string>> TrimSilence(IReadOnlyList<string> files, OperationContext context)
     {
         var outputs = new List<string>();
-        for (var index = 0; index < files.Count; index++)
+        try
         {
-            var file = files[index];
-            var info = await MediaProbe.Info(file);
-            var output = Output.PathFor(file, FileKinds.Ext(file), "trimmed");
-            await Encode(file, output, ["-vn", "-map", "0:a:0", "-map_metadata", "0", "-af", SilenceFilter, .. AudioCodec(FileKinds.Ext(file), info.AudioBits >= 24)],
-                         info, context.ProgressFor(index, files.Count), context: context);
-            outputs.Add(output);
+            for (var index = 0; index < files.Count; index++)
+            {
+                context.Cancellation.ThrowIfCancellationRequested();
+                var file = files[index];
+                var info = await MediaProbe.Info(file, context.Cancellation);
+                var output = Output.PathFor(file, FileKinds.Ext(file), "trimmed");
+                await Encode(file, output, ["-vn", "-map", "0:a:0", "-map_metadata", "0", "-af", SilenceFilter, .. AudioCodec(FileKinds.Ext(file), info.AudioBits >= 24)],
+                             info, context.ProgressFor(index, files.Count), context: context);
+                outputs.Add(output);
+            }
+            return outputs;
         }
-        return outputs;
+        catch (OperationCanceledException)
+        {
+            foreach (var output in outputs) TryDelete(output);
+            throw;
+        }
     }
 
     public static string[] AudioCodec(string ext, bool deep) => ext switch
@@ -418,9 +491,10 @@ public static class MediaOps
     // MARK: Frames
 
     /// <summary>A full-resolution still at <paramref name="time"/> seconds.</summary>
-    public static async Task Frame(string file, double time, string output)
+    public static async Task Frame(string file, double time, string output, OperationContext? context = null)
     {
-        var info = await MediaProbe.Info(file);
-        await Encode(file, output, ["-frames:v", "1", "-update", "1"], info, null, ["-ss", FFmpeg.Seconds(time)]);
+        context?.Cancellation.ThrowIfCancellationRequested();
+        var info = await MediaProbe.Info(file, context?.Cancellation ?? default);
+        await Encode(file, output, ["-frames:v", "1", "-update", "1"], info, null, ["-ss", FFmpeg.Seconds(time)], context);
     }
 }

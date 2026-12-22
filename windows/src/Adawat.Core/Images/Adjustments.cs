@@ -1,3 +1,4 @@
+using Adawat.Core.Media;
 using ImageMagick;
 
 namespace Adawat.Core.Images;
@@ -150,8 +151,11 @@ public static class ImageRedaction
 {
     public sealed record Box(double X, double Y, double W, double H);
 
-    public static void Apply(MagickImage image, IEnumerable<Box> boxes, bool blur, Rgb color)
+    /// <param name="blurStrength">0 (light) to 1 (strong); 0.5 matches the original medium blur.</param>
+    public static void Apply(MagickImage image, IEnumerable<Box> boxes, bool blur, Rgb color, double blurStrength = 0.5)
     {
+        var strength = Math.Clamp(blurStrength, 0, 1);
+        var divisor = Math.Max(2, (int)Math.Round(4 + strength * 24));
         foreach (var box in boxes)
         {
             var geometry = new MagickGeometry((int)Math.Round(box.X * image.Width), (int)Math.Round(box.Y * image.Height),
@@ -162,9 +166,9 @@ public static class ImageRedaction
                 part.Crop(geometry);
                 part.ResetPage();
                 // Pixelate first so blurred text cannot be sharpened back.
-                part.Scale(Math.Max(2, part.Width / 16), Math.Max(2, part.Height / 16));
+                part.Scale((uint)Math.Max(2, (int)part.Width / divisor), (uint)Math.Max(2, (int)part.Height / divisor));
                 part.Scale(geometry.Width, geometry.Height);
-                part.Blur(0, Math.Max(2, Math.Min(geometry.Width, geometry.Height) / 12.0));
+                part.Blur(0, Math.Max(0.5, Math.Min(geometry.Width, geometry.Height) / 12.0 * (0.2 + strength * 1.6)));
                 image.Composite(part, geometry.X, geometry.Y, CompositeOperator.Over);
             }
             else
@@ -174,24 +178,33 @@ public static class ImageRedaction
         }
     }
 
-    public static async Task<string> Save(string file, IReadOnlyList<Box> boxes, bool blur, Rgb color, OperationContext context)
+    public static async Task<string> Save(string file, IReadOnlyList<Box> boxes, bool blur, Rgb color, double blurStrength, OperationContext context)
     {
+        context.Cancellation.ThrowIfCancellationRequested();
         context.Report("Saving redacted copy");
         var format = ImageOps.EditedFormat(file);
         var output = Output.PathFor(file, format.Ext, "redacted");
-        await Task.Run(() =>
+        try
         {
-            using var image = ImageEngine.Load(file);
-            ApplyAndStrip(image, boxes, blur, color);
-            ImageEngine.Save(image, format, output, 0.92, keepMetadata: false);
-        });
+            await Task.Run(() =>
+            {
+                using var image = ImageEngine.Load(file);
+                ApplyAndStrip(image, boxes, blur, color, blurStrength);
+                ImageEngine.Save(image, format, output, 0.92, keepMetadata: false);
+            }, context.Cancellation);
+        }
+        catch (OperationCanceledException)
+        {
+            MediaOps.TryDelete(output);
+            throw;
+        }
         return output;
     }
 
     /// <summary>A redacted copy should not reveal where it was taken either.</summary>
-    private static void ApplyAndStrip(MagickImage image, IReadOnlyList<Box> boxes, bool blur, Rgb color)
+    private static void ApplyAndStrip(MagickImage image, IReadOnlyList<Box> boxes, bool blur, Rgb color, double blurStrength)
     {
-        Apply(image, boxes, blur, color);
+        Apply(image, boxes, blur, color, blurStrength);
         image.RemoveProfile("exif");
         image.RemoveProfile("xmp");
         image.RemoveProfile("iptc");

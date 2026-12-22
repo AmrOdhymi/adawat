@@ -9,40 +9,68 @@ public static partial class Compression
     {
         var outputs = new List<string>();
         long before = 0, after = 0;
-        for (var index = 0; index < files.Count; index++)
+        var skipped = 0;
+        try
         {
-            var file = files[index];
-            context.Report($"Compressing {index + 1} of {files.Count}");
-            var info = await MediaProbe.Info(file);
-            if (!info.HasVideo || info.Duration <= 0) throw new AdawatException($"{Path.GetFileName(file)} has no video track");
-            double audioBits = info.HasAudio ? 128_000 : 0;
-            var videoBits = VideoBitrate(info, settings, audioBits);
-            var output = Output.PathFor(file, "mp4", "compressed");
-            long? limit = settings.Target?.For(info.FileSize);
-            // Bitrate targets overshoot short clips; with a size target, retry at a proportionally lower rate.
-            for (var attempt = 0; attempt < 3; attempt++)
+            for (var index = 0; index < files.Count; index++)
             {
-                var args = new List<string> { "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0" };
-                args.AddRange(FFmpeg.AtBitrate((long)videoBits, info.IsHighDepth));
-                if (settings.VideoMaxHeight is { } height && info.Height > height) args.AddRange(["-vf", $"scale=-2:{height}"]);
-                if (info.HasAudio) args.AddRange(["-c:a", FFmpeg.Aac, "-b:a", "128k"]);
-                args.AddRange(["-movflags", "+faststart"]);
-                if (attempt > 0) context.Report($"Fitting {index + 1} of {files.Count} to the target size");
-                await MediaOps.Encode(file, output, args, info, context.ProgressFor(index, files.Count), context: context);
-                var size = ImageEngine.Size(output);
-                if (limit is not { } max || size <= max || videoBits <= 100_000) break;
-                videoBits = Math.Max(100_000, videoBits / ((double)size / max) * 0.95);
-                if (attempt == 2)
+                context.Cancellation.ThrowIfCancellationRequested();
+                var file = files[index];
+                context.Report($"Compressing {index + 1} of {files.Count}");
+                var info = await MediaProbe.Info(file, context.Cancellation);
+                if (!info.HasVideo || info.Duration <= 0) throw new AdawatException($"{Path.GetFileName(file)} has no video track");
+                double audioBits = info.HasAudio ? 128_000 : 0;
+                var videoBits = VideoBitrate(info, settings, audioBits);
+                var output = Output.PathFor(file, "mp4", "compressed");
+                long? limit = settings.Target?.For(info.FileSize);
+                if (limit is { } already && info.FileSize <= already) { skipped++; continue; }
+                if (limit is { } max)
                 {
-                    MediaOps.TryDelete(output);
-                    throw new AdawatException($"Could not fit {Path.GetFileName(file)} within {Format.Bytes(max)}. Choose a larger size.");
+                    // Bitrate targets overshoot short clips; retry at a proportionally lower rate until it fits.
+                    const long minVideoBits = 50_000;
+                    var fits = false;
+                    for (var attempt = 0; attempt < 6; attempt++)
+                    {
+                        context.Cancellation.ThrowIfCancellationRequested();
+                        var args = new List<string> { "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0" };
+                        args.AddRange(FFmpeg.AtBitrate((long)videoBits, info.IsHighDepth));
+                        if (settings.VideoMaxHeight is { } height && info.Height > height) args.AddRange(["-vf", $"scale=-2:{height}"]);
+                        if (info.HasAudio) args.AddRange(["-c:a", FFmpeg.Aac, "-b:a", "128k"]);
+                        args.AddRange(["-movflags", "+faststart"]);
+                        if (attempt > 0) context.Report($"Fitting {index + 1} of {files.Count} to the target size");
+                        await MediaOps.Encode(file, output, args, info, context.ProgressFor(index, files.Count), context: context);
+                        var size = ImageEngine.Size(output);
+                        if (size <= max) { fits = true; break; }
+                        if (attempt == 5 || videoBits <= minVideoBits) break;
+                        videoBits = Math.Max(minVideoBits, videoBits * max / (double)size * 0.92);
+                    }
+                    if (!fits)
+                    {
+                        MediaOps.TryDelete(output);
+                        throw new AdawatException($"Could not fit {Path.GetFileName(file)} within {Format.Bytes(max)}. Choose a larger size.");
+                    }
                 }
+                else
+                {
+                    var args = new List<string> { "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0" };
+                    args.AddRange(FFmpeg.AtBitrate((long)videoBits, info.IsHighDepth));
+                    if (settings.VideoMaxHeight is { } height && info.Height > height) args.AddRange(["-vf", $"scale=-2:{height}"]);
+                    if (info.HasAudio) args.AddRange(["-c:a", FFmpeg.Aac, "-b:a", "128k"]);
+                    args.AddRange(["-movflags", "+faststart"]);
+                    await MediaOps.Encode(file, output, args, info, context.ProgressFor(index, files.Count), context: context);
+                }
+                before += info.FileSize;
+                after += ImageEngine.Size(output);
+                outputs.Add(output);
             }
-            before += info.FileSize;
-            after += ImageEngine.Size(output);
-            outputs.Add(output);
         }
-        context.Finish(Savings("video", files.Count, before, after));
+        catch (OperationCanceledException)
+        {
+            foreach (var output in outputs) MediaOps.TryDelete(output);
+            throw;
+        }
+        if (outputs.Count == 0 && skipped > 0) throw new AdawatException("Already within the target size.");
+        context.Finish(Savings("video", outputs.Count, before, after));
         return outputs;
     }
 
@@ -59,28 +87,64 @@ public static partial class Compression
     {
         var outputs = new List<string>();
         long before = 0, after = 0;
-        for (var index = 0; index < files.Count; index++)
+        var skipped = 0;
+        try
         {
-            var file = files[index];
-            context.Report($"Compressing {index + 1} of {files.Count}");
-            var info = await MediaProbe.Info(file);
-            if (!info.HasAudio || info.Duration <= 0) throw new AdawatException($"{Path.GetFileName(file)} has no audio track");
-            var bitrate = (long)AudioBitrate(info, settings);
-            var (codec, ext) = FileKinds.Ext(file) switch
+            for (var index = 0; index < files.Count; index++)
             {
-                "mp3" => ("libmp3lame", "mp3"),
-                "opus" => ("libopus", "opus"),
-                "ogg" => ("libvorbis", "ogg"),
-                _ => (FFmpeg.Aac, "m4a"),
-            };
-            var output = Output.PathFor(file, ext, "compressed");
-            await MediaOps.Encode(file, output, ["-vn", "-map", "0:a:0", "-map_metadata", "0", "-c:a", codec, "-b:a", bitrate.ToString()],
-                                  info, context.ProgressFor(index, files.Count), context: context);
-            before += info.FileSize;
-            after += ImageEngine.Size(output);
-            outputs.Add(output);
+                context.Cancellation.ThrowIfCancellationRequested();
+                var file = files[index];
+                context.Report($"Compressing {index + 1} of {files.Count}");
+                var info = await MediaProbe.Info(file, context.Cancellation);
+                if (!info.HasAudio || info.Duration <= 0) throw new AdawatException($"{Path.GetFileName(file)} has no audio track");
+                var bitrate = (long)AudioBitrate(info, settings);
+                var (codec, ext) = FileKinds.Ext(file) switch
+                {
+                    "mp3" => ("libmp3lame", "mp3"),
+                    "opus" => ("libopus", "opus"),
+                    "ogg" => ("libvorbis", "ogg"),
+                    _ => (FFmpeg.Aac, "m4a"),
+                };
+                var output = Output.PathFor(file, ext, "compressed");
+                long? limit = settings.Target?.For(info.FileSize);
+                if (limit is { } already && info.FileSize <= already) { skipped++; continue; }
+                if (limit is { } max)
+                {
+                    const long minBits = 16_000;
+                    var fits = false;
+                    for (var attempt = 0; attempt < 6; attempt++)
+                    {
+                        context.Cancellation.ThrowIfCancellationRequested();
+                        await MediaOps.Encode(file, output, ["-vn", "-map", "0:a:0", "-map_metadata", "0", "-c:a", codec, "-b:a", bitrate.ToString()],
+                                              info, context.ProgressFor(index, files.Count), context: context);
+                        var size = ImageEngine.Size(output);
+                        if (size <= max) { fits = true; break; }
+                        if (attempt == 5 || bitrate <= minBits) break;
+                        bitrate = (long)Math.Max(minBits, bitrate * max / (double)size * 0.92);
+                    }
+                    if (!fits)
+                    {
+                        MediaOps.TryDelete(output);
+                        throw new AdawatException($"Could not fit {Path.GetFileName(file)} within {Format.Bytes(max)}. Choose a larger size.");
+                    }
+                }
+                else
+                {
+                    await MediaOps.Encode(file, output, ["-vn", "-map", "0:a:0", "-map_metadata", "0", "-c:a", codec, "-b:a", bitrate.ToString()],
+                                          info, context.ProgressFor(index, files.Count), context: context);
+                }
+                before += info.FileSize;
+                after += ImageEngine.Size(output);
+                outputs.Add(output);
+            }
         }
-        context.Finish(Savings("file", files.Count, before, after));
+        catch (OperationCanceledException)
+        {
+            foreach (var output in outputs) MediaOps.TryDelete(output);
+            throw;
+        }
+        if (outputs.Count == 0 && skipped > 0) throw new AdawatException("Already within the target size.");
+        context.Finish(Savings("file", outputs.Count, before, after));
         return outputs;
     }
 
@@ -91,18 +155,29 @@ public static partial class Compression
     }
 
     /// <summary>Expected total size after compressing, or null when it cannot be predicted.</summary>
-    public static async Task<long?> Estimate(IReadOnlyList<string> files, FileKind kind, CompressSettings settings)
+    public static async Task<long?> Estimate(IReadOnlyList<string> files, FileKind kind, CompressSettings settings, CancellationToken cancellation = default)
     {
         switch (kind)
         {
             case FileKind.Image:
             {
-                if (settings.Target is { } target) return files.Sum(file => Math.Min(ImageEngine.Size(file), target.For(ImageEngine.Size(file))));
+                if (settings.Target is { } target)
+                {
+                    long total = 0;
+                    foreach (var file in files)
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                        var original = ImageEngine.Size(file);
+                        total += Math.Min(original, target.For(original));
+                    }
+                    return total;
+                }
                 // Encode a few files for real and scale up; large selections stay responsive.
                 var sample = files.Take(4).ToList();
                 long encoded = 0;
                 foreach (var file in sample)
                 {
+                    cancellation.ThrowIfCancellationRequested();
                     try
                     {
                         encoded += await Task.Run(() =>
@@ -110,7 +185,7 @@ public static partial class Compression
                             using var image = ImageEngine.Load(file, settings.ImageMaxPixels);
                             var bytes = ImageEngine.Encode(image, ImageOps.CompressedFormat(file, image), settings.Preset.ImageQuality());
                             return Math.Min(bytes.LongLength, ImageEngine.Size(file));
-                        });
+                        }, cancellation);
                     }
                     catch (ImageMagick.MagickException) { return null; }
                 }
@@ -121,7 +196,8 @@ public static partial class Compression
                 long total = 0;
                 foreach (var file in files)
                 {
-                    var info = await MediaProbe.Info(file);
+                    cancellation.ThrowIfCancellationRequested();
+                    var info = await MediaProbe.Info(file, cancellation);
                     if (info.Duration <= 0) return null;
                     if (settings.Target is { } target) total += Math.Min(info.FileSize, target.For(info.FileSize));
                     else if (kind == FileKind.Video)

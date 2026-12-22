@@ -75,6 +75,7 @@ public static class FrameWindow
     public static Window Make(IReadOnlyList<string> files)
     {
         var options = new FrameOptions();
+        var blurStrength = 0.5;
         var (preview, width, _) = Pictures.LoadPreview(files[0], 900);
         var scale = (double)preview.Width / width;
         var window = new ToolWindow("Add Background", 600);
@@ -95,6 +96,8 @@ public static class FrameWindow
         };
         void Refresh() { pending.Stop(); pending.Start(); }
 
+        var blurRow = UI.Row("Blur strength", UI.Slider(0, 100, blurStrength * 100, v => { blurStrength = v / 100; if (options.Background is FrameBackground.Blurred) { options = options with { Background = new FrameBackground.Blurred(blurStrength) }; Refresh(); } }, v => L10n.T($"{Math.Round(v)}%")), 34);
+        blurRow.Visibility = Visibility.Collapsed;
         var swatches = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
         void Swatch(Brush fill, FrameBackground background, string? glyph = null)
         {
@@ -108,7 +111,9 @@ public static class FrameWindow
                     if (dialog.ShowDialog() != true) return;
                     background = new FrameBackground.Picture(dialog.FileName);
                 }
+                if (background is FrameBackground.Blurred) background = new FrameBackground.Blurred(blurStrength);
                 options = options with { Background = background };
+                blurRow.Visibility = background is FrameBackground.Blurred ? Visibility.Visible : Visibility.Collapsed;
                 Refresh();
             };
             swatches.Children.Add(dot);
@@ -121,9 +126,10 @@ public static class FrameWindow
         }
         foreach (var color in FrameBackground.Solids)
             Swatch(new SolidColorBrush(Color.FromRgb((byte)(color.R * 255), (byte)(color.G * 255), (byte)(color.B * 255))), new FrameBackground.Solid(color));
-        Swatch(Brushes.White, new FrameBackground.Blurred(), "");
+        Swatch(Brushes.White, new FrameBackground.Blurred(blurStrength), "");
         Swatch(Brushes.White, new FrameBackground.Picture(""), "");
         stack.Children.Add(UI.Row("Background", swatches));
+        stack.Children.Add(blurRow);
         stack.Children.Add(UI.Row("Padding", UI.Slider(0, 600, options.Padding, v => { options = options with { Padding = v }; Refresh(); }, v => $"{Math.Round(v)} px")));
         stack.Children.Add(UI.Row("Corners", UI.Slider(0, 200, options.Corners, v => { options = options with { Corners = v }; Refresh(); }, v => $"{Math.Round(v)} px")));
         stack.Children.Add(UI.Row("Shadow", UI.Slider(0, 120, options.Shadow, v => { options = options with { Shadow = v }; Refresh(); }, v => $"{Math.Round(v)} px")));
@@ -226,18 +232,23 @@ public static class RedactWindow
         var window = new ToolWindow("Redact Photo", 640);
         var editor = new BoxEditor(400) { Source = Pictures.ToBitmap(preview) };
         var blur = false;
+        var blurStrength = 0.5;
         var color = new Rgb(0, 0, 0);
         var stack = new StackPanel();
         stack.Children.Add(editor);
         var caption = UI.Caption("Draw rectangles over the areas to hide. Drag a box to move it, or its corners to resize.");
         stack.Children.Add(caption.Pad(0, 8));
+        var strengthRow = UI.Row("Blur strength", UI.Slider(0, 100, 50, v => blurStrength = v / 100, v => L10n.T($"{Math.Round(v)}%")), 34);
+        strengthRow.Visibility = Visibility.Collapsed;
         stack.Children.Add(UI.Row("Style", UI.Segmented([(false, "Solid"), (true, "Blur")], false, v =>
         {
             blur = v;
+            strengthRow.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
             editor.Fill = v ? new SolidColorBrush(Color.FromArgb(0x99, 0x80, 0x80, 0x80)) : new SolidColorBrush(Color.FromArgb(0xEE, 0, 0, 0));
             caption.Text = L10n.T(v ? "Blur softens details. Use Solid for sensitive information." : "Draw rectangles over the areas to hide. Drag a box to move it, or its corners to resize.");
             editor.Draw();
         })));
+        stack.Children.Add(strengthRow);
         async void Detect(bool faces)
         {
             Hud.Shared.ShowMessage(faces ? "Detecting faces…" : "Detecting text…", Hud.Style.Working);
@@ -261,7 +272,7 @@ public static class RedactWindow
             var boxes = editor.Boxes.Select(b => new ImageRedaction.Box(b.Rect.X, b.Rect.Y, b.Rect.Width, b.Rect.Height)).ToList();
             if (boxes.Count == 0) { Hud.Shared.ShowMessage("Draw at least one redaction.", Hud.Style.Failure); return; }
             window.Close();
-            Runner.Run("Redact Photo", [file], async (f, c) => [await ImageRedaction.Save(f[0], boxes, blur, color, c)]);
+            Runner.Run("Redact Photo", [file], async (f, c) => [await ImageRedaction.Save(f[0], boxes, blur, color, blurStrength, c)]);
         }, primary: true));
         return window;
     }

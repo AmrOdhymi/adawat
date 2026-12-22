@@ -435,6 +435,14 @@ public sealed class PreviewPlayer : IDisposable
         }
     }
 
+    /// <summary>Stops whatever is playing and renders <paramref name="key"/> again (used when its source changes).</summary>
+    public void Restart(string key, Func<CancellationToken, Task<string>> render)
+    {
+        if (_disposed) return;
+        Stop();
+        Toggle(key, render);
+    }
+
     public void Stop()
     {
         _pending?.Cancel();
