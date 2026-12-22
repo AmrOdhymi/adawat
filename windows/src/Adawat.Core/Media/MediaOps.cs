@@ -311,6 +311,7 @@ public static class MediaOps
         {
             await Encode(file, output, ["-vn", "-map", "0:a:0", "-map_metadata", "0", "-af", SilenceFilter, .. AudioCodec(ext, info.AudioBits >= 24)],
                          info with { Duration = length }, context.ProgressFor(0, 1), window, context);
+            await EnsureNotAllSilent(output, context.Cancellation);
             return output;
         }
         await CutSegment(file, start, end, output, info, context.ProgressFor(0, 1), context);
@@ -363,6 +364,15 @@ public static class MediaOps
     private const string SilenceEdge = "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.1";
     private const string SilenceFilter = SilenceEdge + ",areverse," + SilenceEdge + ",areverse";
 
+    /// <summary>Trimming silence from an all-silent range leaves an empty or unreadable file; report that instead of keeping it.</summary>
+    private static async Task EnsureNotAllSilent(string output, CancellationToken cancellation)
+    {
+        var info = await MediaProbe.Info(output, cancellation);
+        if (info.HasAudio && info.Duration > 0.001) return;
+        TryDelete(output);
+        throw new AdawatException("Nothing could be kept because the audio is completely silent.");
+    }
+
     public sealed record Loudness(string I, string Tp, string Lra, string Thresh, string Offset);
 
     /// <summary>Two-pass EBU R128 normalization: the first pass measures the file so the second can hit the target exactly.</summary>
@@ -385,8 +395,7 @@ public static class MediaOps
                 filter += $":measured_I={m.I}:measured_TP={m.Tp}:measured_LRA={m.Lra}:measured_thresh={m.Thresh}:offset={m.Offset}:linear=true";
             context.Report($"Normalizing {index + 1} of {files.Count}");
             var ext = FileKinds.Ext(file);
-            var args = new List<string> { "-map", "0:v?", "-map", "0:a", "-map_metadata", "0", "-af", filter };
-            if (info.HasVideo) args.AddRange(["-c:v", "copy"]);
+            var args = new List<string> { "-map", "0:v?", "-map", "0:a", "-map_metadata", "0", "-c:v", "copy", "-af", filter };
             args.AddRange(AudioCodec(ext, info.AudioBits >= 24));
             // loudnorm works at 192 kHz internally; return to a standard rate.
             args.AddRange(["-ar", "48000"]);
@@ -434,8 +443,7 @@ public static class MediaOps
                 var file = files[index];
                 var info = await MediaProbe.Info(file, context.Cancellation);
                 if (!info.HasAudio) throw new AdawatException($"{Path.GetFileName(file)} has no audio track");
-                var args = new List<string> { "-map", "0:v?", "-map", "0:a", "-map_metadata", "0", "-ac", "1" };
-                if (info.HasVideo) args.AddRange(["-c:v", "copy"]);
+                var args = new List<string> { "-map", "0:v?", "-map", "0:a", "-map_metadata", "0", "-c:v", "copy", "-ac", "1" };
                 args.AddRange(AudioCodec(FileKinds.Ext(file), info.AudioBits >= 24));
                 var output = Output.PathFor(file, FileKinds.Ext(file), "mono");
                 await Encode(file, output, args, info, context.ProgressFor(index, files.Count), context: context);
@@ -464,6 +472,7 @@ public static class MediaOps
                 var output = Output.PathFor(file, FileKinds.Ext(file), "trimmed");
                 await Encode(file, output, ["-vn", "-map", "0:a:0", "-map_metadata", "0", "-af", SilenceFilter, .. AudioCodec(FileKinds.Ext(file), info.AudioBits >= 24)],
                              info, context.ProgressFor(index, files.Count), context: context);
+                await EnsureNotAllSilent(output, context.Cancellation);
                 outputs.Add(output);
             }
             return outputs;
@@ -479,6 +488,7 @@ public static class MediaOps
     {
         "mp3" => ["-c:a", "libmp3lame", "-q:a", "2"],
         "m4a" or "mp4" or "mov" or "m4v" or "aac" => ["-c:a", FFmpeg.Aac, "-b:a", "192k"],
+        "3gp" => ["-c:a", FFmpeg.Aac, "-b:a", "128k"],
         "wav" => ["-c:a", deep ? "pcm_s24le" : "pcm_s16le"],
         "aif" or "aiff" => ["-c:a", deep ? "pcm_s24be" : "pcm_s16be"],
         "flac" => ["-c:a", "flac"],

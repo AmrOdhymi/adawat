@@ -12,6 +12,8 @@ public sealed record MediaInfo
     /// <summary>Sample size of PCM audio, so lossless conversions keep 24-bit sources at 24 bits.</summary>
     public int AudioBits { get; init; }
     public int AudioChannels { get; init; }
+    /// <summary>The channel layout reported by the probe (for example "quad" or "5.1(side)"), used for downmixing.</summary>
+    public string? AudioLayout { get; init; }
     /// <summary>10/12-bit or HLG/PQ video, which must not be squeezed into 8-bit H.264.</summary>
     public bool IsHighDepth { get; init; }
     /// <summary>Frame size as shown, after any rotation tag.</summary>
@@ -43,7 +45,7 @@ public static class MediaProbe
         double duration = 0;
         if (root.TryGetProperty("format", out var format) && format.TryGetProperty("duration", out var d))
             double.TryParse(d.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out duration);
-        string? video = null, audio = null;
+        string? video = null, audio = null, layout = null;
         int width = 0, height = 0, bits = 0, channels = 0;
         double rate = 0;
         var deep = false;
@@ -75,14 +77,43 @@ public static class MediaProbe
                     if (codec != null && codec.StartsWith("pcm_")) bits = int.TryParse(new string(codec.Where(char.IsDigit).ToArray()), out var b) ? b : 16;
                     else if (stream.TryGetProperty("bits_per_raw_sample", out var raw) && int.TryParse(raw.GetString(), out var r)) bits = r;
                     channels = stream.TryGetProperty("channels", out var ch) ? ch.GetInt32() : 2;
+                    layout = stream.TryGetProperty("channel_layout", out var cl) ? cl.GetString() : null;
                 }
             }
         }
+        // Raw ADTS AAC has no duration header, and ffprobe's estimate from the first frame's bitrate is often wrong.
+        var formatName = root.TryGetProperty("format", out var formatInfo) && formatInfo.TryGetProperty("format_name", out var fn) ? fn.GetString() : null;
+        if (formatName == "aac" && audio != null)
+        {
+            var exact = await AacDuration(path, cancellation);
+            if (exact > 0) duration = exact;
+        }
         return new MediaInfo
         {
-            Duration = duration, VideoCodec = video, AudioCodec = audio, AudioBits = bits, AudioChannels = channels,
+            Duration = duration, VideoCodec = video, AudioCodec = audio, AudioBits = bits, AudioChannels = channels, AudioLayout = layout,
             IsHighDepth = deep, Width = width, Height = height, FrameRate = rate, FileSize = size, Rotation = rotation,
         };
+    }
+
+    /// <summary>Counts ADTS frames so raw AAC reports its real length instead of the unreliable bitrate estimate.</summary>
+    private static async Task<double> AacDuration(string path, CancellationToken cancellation)
+    {
+        var ffprobe = ProcessRunner.Find("ffprobe");
+        if (ffprobe == null) return 0;
+        var result = await ProcessRunner.Run(ffprobe, ["-v", "error", "-select_streams", "a:0", "-count_packets",
+            "-show_entries", "stream=profile,sample_rate,nb_read_packets", "-of", "default=noprint_wrappers=1", path], cancellation: cancellation);
+        if (result.ExitCode != 0) return 0;
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = line.Split('=', 2);
+            if (parts.Length == 2) values[parts[0].Trim()] = parts[1].Trim();
+        }
+        if (!values.TryGetValue("nb_read_packets", out var countText) || !int.TryParse(countText, out var packets) || packets <= 0) return 0;
+        if (!values.TryGetValue("sample_rate", out var rateText) || !double.TryParse(rateText, NumberStyles.Float, CultureInfo.InvariantCulture, out var rate) || rate <= 0) return 0;
+        values.TryGetValue("profile", out var profile);
+        var samples = profile != null && profile.Contains("HE-AAC", StringComparison.OrdinalIgnoreCase) ? 2048 : 1024;
+        return packets * samples / rate;
     }
 
     /// <summary>Without ffprobe: parses the "Duration:" and "Stream #0:0: Video: h264 …" lines ffmpeg prints for its input.</summary>
@@ -93,7 +124,7 @@ public static class MediaProbe
         double duration = 0;
         var d = System.Text.RegularExpressions.Regex.Match(report, @"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)");
         if (d.Success) duration = int.Parse(d.Groups[1].Value) * 3600 + int.Parse(d.Groups[2].Value) * 60 + double.Parse(d.Groups[3].Value, CultureInfo.InvariantCulture);
-        string? video = null, audio = null;
+        string? video = null, audio = null, layout = null;
         int width = 0, height = 0, bits = 0, channels = 0, rotation = 0;
         double rate = 0;
         var deep = false;
@@ -115,12 +146,14 @@ public static class MediaProbe
                 else if (line.Contains("s32") || line.Contains("(24 bit)")) bits = 24;
                 audio = codec;
                 channels = line.Contains("mono") ? 1 : line.Contains("5.1") ? 6 : 2;
+                var layoutMatch = System.Text.RegularExpressions.Regex.Match(line, @"Hz, ([^,]+)");
+                if (layoutMatch.Success) layout = layoutMatch.Groups[1].Value.Trim();
             }
         }
         if (rotation is 90 or -90 or 270 or -270) (width, height) = (height, width);
         return new MediaInfo
         {
-            Duration = duration, VideoCodec = video, AudioCodec = audio, AudioBits = bits, AudioChannels = channels,
+            Duration = duration, VideoCodec = video, AudioCodec = audio, AudioBits = bits, AudioChannels = channels, AudioLayout = layout,
             IsHighDepth = deep, Width = width, Height = height, FrameRate = rate, FileSize = size, Rotation = rotation,
         };
     }

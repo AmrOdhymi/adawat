@@ -221,7 +221,7 @@ public static class ChannelsWindow
         stack.Children.Add(UI.Text("Channel previews", 11, color: Theme.Muted).Pad(0, 4));
         var waves = new List<Timeline>();
         var soloButtons = new List<Button>();
-        string[] names = channels == 1 ? ["M"] : ["L", "R", "C", "LFE", "Ls", "Rs", "Lb", "Rb"];
+        var names = MediaTools.ChannelNames(media.Info);
         for (var channel = 0; channel < channels; channel++)
         {
             var index = channel;
@@ -229,7 +229,7 @@ public static class ChannelsWindow
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
-            var name = channel < names.Length ? names[channel] : $"C{channel + 1}";
+            var name = names[channel];
             var badge = new Border { Width = 30, Height = 24, CornerRadius = new CornerRadius(12), Background = Theme.AccentSoft, HorizontalAlignment = HorizontalAlignment.Left,
                                      Child = new TextBlock { Text = name, FontSize = name.Length > 2 ? 8.5 : 10, FontWeight = FontWeights.SemiBold, Foreground = Theme.Ink, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
             row.Children.Add(badge);

@@ -231,6 +231,57 @@ public static class MediaTools
         return output;
     }
 
+    /// <summary>Channel order for the layouts ffprobe names, so quad or 2.1 files are not mistaken for 4.0 or 3.0.</summary>
+    private static readonly Dictionary<string, string[]> ChannelLayouts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["2.1"] = ["FL", "FR", "LFE"],
+        ["3.0"] = ["FL", "FR", "FC"],
+        ["3.0(back)"] = ["FL", "FR", "BC"],
+        ["4.0"] = ["FL", "FR", "FC", "BC"],
+        ["quad"] = ["FL", "FR", "BL", "BR"],
+        ["quad(side)"] = ["FL", "FR", "SL", "SR"],
+        ["5.0"] = ["FL", "FR", "FC", "BL", "BR"],
+        ["5.0(side)"] = ["FL", "FR", "FC", "SL", "SR"],
+        ["5.1"] = ["FL", "FR", "FC", "LFE", "BL", "BR"],
+        ["5.1(side)"] = ["FL", "FR", "FC", "LFE", "SL", "SR"],
+        ["hexagonal"] = ["FL", "FR", "FC", "BL", "BR", "BC"],
+        ["6.1"] = ["FL", "FR", "FC", "LFE", "BC", "SL", "SR"],
+        ["6.1(back)"] = ["FL", "FR", "FC", "LFE", "BL", "BR", "BC"],
+        ["6.1(front)"] = ["FL", "FR", "LFE", "FLC", "FRC", "SL", "SR"],
+        ["7.1"] = ["FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR"],
+        ["7.1(wide)"] = ["FL", "FR", "FC", "LFE", "BL", "BR", "FLC", "FRC"],
+        ["7.1(wide-side)"] = ["FL", "FR", "FC", "LFE", "FLC", "FRC", "SL", "SR"],
+        ["octagonal"] = ["FL", "FR", "FC", "BL", "BR", "BC", "SL", "SR"],
+        ["5.1.2"] = ["FL", "FR", "FC", "LFE", "SL", "SR", "TFL", "TFR"],
+        ["5.1.2(back)"] = ["FL", "FR", "FC", "LFE", "BL", "BR", "TFL", "TFR"],
+        ["5.1.4"] = ["FL", "FR", "FC", "LFE", "SL", "SR", "TFL", "TFR", "TBL", "TBR"],
+        ["7.1.2"] = ["FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR", "TFL", "TFR"],
+        ["7.1.4"] = ["FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR", "TFL", "TFR", "TBL", "TBR"],
+    };
+
+    private static (double Left, double Right) ChannelWeight(string channel) => channel switch
+    {
+        "FL" or "TFL" or "TBL" or "SSL" or "TSL" => (1, 0),
+        "FR" or "TFR" or "TBR" or "SSR" or "TSR" => (0, 1),
+        "FC" => (0.707, 0.707),
+        "LFE" or "LFE2" => (0.5, 0.5),
+        "BL" or "SL" or "FLC" or "WL" or "SDL" => (0.707, 0),
+        "BR" or "SR" or "FRC" or "WR" or "SDR" => (0, 0.707),
+        "BC" or "TFC" or "TBC" or "BFC" => (0.5, 0.5),
+        _ => (0.5, 0.5),
+    };
+
+    /// <summary>Short names for each source channel, following the reported layout when it is known.</summary>
+    public static string[] ChannelNames(MediaInfo info)
+    {
+        var channels = Math.Max(1, info.AudioChannels);
+        if (channels == 1) return ["M"];
+        if (channels > 2 && info.AudioLayout != null && ChannelLayouts.TryGetValue(info.AudioLayout, out var layout) && layout.Length == channels)
+            return layout.Select(channel => channel switch { "FL" => "L", "FR" => "R", "FC" => "C", _ => channel }).ToArray();
+        string[] standard = ["L", "R", "C", "LFE", "Ls", "Rs", "Lb", "Rb"];
+        return Enumerable.Range(0, channels).Select(i => i < standard.Length ? standard[i] : $"C{i + 1}").ToArray();
+    }
+
     /// <summary>The pan filter for a mono or stereo result with per-side volume; <paramref name="solo"/> previews one source channel.
     /// Surround channels are folded down into left and right with standard weights.</summary>
     public static string ChannelFilter(MediaInfo info, bool mono, double left, double right, int? solo = null)
@@ -252,19 +303,20 @@ public static class MediaTools
         {
             leftWeights = new double[channels];
             rightWeights = new double[channels];
+            var layout = info.AudioLayout != null && ChannelLayouts.TryGetValue(info.AudioLayout, out var mapped) && mapped.Length == channels ? mapped : null;
             for (var i = 0; i < channels; i++)
             {
-                (leftWeights[i], rightWeights[i]) = i switch
+                (leftWeights[i], rightWeights[i]) = layout != null ? ChannelWeight(layout[i]) : i switch
                 {
-                    0 => (1, 0),
-                    1 => (0, 1),
+                    0 => (1.0, 0.0),
+                    1 => (0.0, 1.0),
                     2 => (0.707, 0.707),
                     3 => (0.5, 0.5),
-                    4 => (0.707, 0),
-                    5 => (0, 0.707),
-                    6 => (0.5, 0),
-                    7 => (0, 0.5),
-                    _ => i % 2 == 0 ? (0.5, 0) : (0, 0.5),
+                    4 => (0.707, 0.0),
+                    5 => (0.0, 0.707),
+                    6 => (0.5, 0.0),
+                    7 => (0.0, 0.5),
+                    _ => i % 2 == 0 ? (0.5, 0.0) : (0.0, 0.5),
                 };
             }
         }
@@ -294,8 +346,8 @@ public static class MediaTools
         context.Cancellation.ThrowIfCancellationRequested();
         var info = await MediaProbe.Info(file, context.Cancellation);
         if (!info.HasAudio) throw new AdawatException("Choose Mono or Stereo for a file with an audio track.");
-        var args = new List<string> { "-map", "0:v?", "-map", "0:a:0", "-map_metadata", "0", "-af", ChannelFilter(info, mono, left, right) };
-        if (info.HasVideo) args.AddRange(["-c:v", "copy"]);
+        // Copy every video stream, including an attached cover picture that MediaProbe does not count as a video track.
+        var args = new List<string> { "-map", "0:v?", "-map", "0:a:0", "-map_metadata", "0", "-c:v", "copy", "-af", ChannelFilter(info, mono, left, right) };
         args.AddRange(MediaOps.AudioCodec(FileKinds.Ext(file), info.AudioBits >= 24));
         var output = Output.PathFor(file, FileKinds.Ext(file), mono ? "mono" : "stereo");
         await MediaOps.Encode(file, output, args, info, context.ProgressFor(0, 1), context: context);
@@ -332,7 +384,7 @@ public static class MediaTools
         var ext = target != null ? FileKinds.Ext(target) : FileKinds.Ext(file);
         var output = target ?? Output.PathFor(file, ext, "bleeped");
         var args = new List<string> { "-filter_complex", BleepFilter(ranges, info.Duration), "-map", "0:v?", "-map", "[a]", "-map_metadata", "0" };
-        if (info.HasVideo && target == null) args.AddRange(["-c:v", "copy"]);
+        if (target == null) args.AddRange(["-c:v", "copy"]);
         args.AddRange(MediaOps.AudioCodec(ext, info.AudioBits >= 24));
         await MediaOps.Encode(file, output, args, info, context?.ProgressFor(0, 1), context: context);
         return output;
