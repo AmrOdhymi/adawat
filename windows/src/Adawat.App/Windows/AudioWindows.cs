@@ -227,8 +227,8 @@ public static class ChannelsWindow
             Grid.SetColumn(wave, 1);
             row.Children.Add(wave);
             waves.Add(wave);
-            var solo = UI.IconButton("", () => preview.Toggle($"solo{index}", () =>
-                MediaTools.PreviewAudio(media.File, MediaTools.ChannelFilter(media.Info, true, 1, 1, index), false)), "Play this channel on its own", 28);
+            var solo = UI.IconButton("", () => preview.Toggle($"solo{index}", token =>
+                MediaTools.PreviewAudio(media.File, MediaTools.ChannelFilter(media.Info, true, 1, 1, index), false, token, media.Current, 10)), "Play this channel on its own", 28);
             solo.HorizontalAlignment = HorizontalAlignment.Right;
             Grid.SetColumn(solo, 2);
             row.Children.Add(solo);
@@ -240,8 +240,8 @@ public static class ChannelsWindow
         string Percent(double v) => L10n.T($"{Math.Round(v * 100)}%");
         stack.Children.Add(UI.Row("Left volume", UI.Slider(0, 1.5, 1, v => left = v, Percent, width: 200)));
         stack.Children.Add(UI.Row("Right volume", UI.Slider(0, 1.5, 1, v => right = v, Percent, width: 200)));
-        var playOutput = UI.Button("Play Output", () => preview.Toggle("output", () =>
-            MediaTools.PreviewAudio(media.File, MediaTools.ChannelFilter(media.Info, mono, left, right), false)), icon: "");
+        var playOutput = UI.Button("Play Output", () => preview.Toggle("output", token =>
+            MediaTools.PreviewAudio(media.File, MediaTools.ChannelFilter(media.Info, mono, left, right), false, token, media.Current, 10)), icon: "");
         stack.Children.Add(UI.Row("Preview", playOutput, 36));
         preview.Changed += () =>
         {
@@ -328,11 +328,11 @@ public static class BleepWindow
         stack.Children.Add(grid);
         stack.Children.Add(UI.Caption("Drag across the Bleep layer to add a section, then drag a section or either edge to adjust it. Delete removes the selected one.").Pad(0, 6));
         stack.Children.Add(UI.Divider());
-        var original = UI.Button("Original", () => preview.Toggle("original", () => Task.FromResult(media.File)));
+        var original = UI.Button("Original", () => preview.Toggle("original", _ => Task.FromResult(media.File)));
         var bleeped = UI.Button("With Bleeps", () =>
         {
             var ranges = sections.Select(s => (s.Start, s.End)).ToList();
-            preview.Toggle("bleeped", () => MediaTools.PreviewAudio(media.File, MediaTools.BleepFilter(ranges, media.Duration), true));
+            preview.Toggle("bleeped", token => MediaTools.PreviewAudio(media.File, MediaTools.BleepFilter(ranges, media.Duration), true, token));
         }, icon: "");
         var previews = new StackPanel { Orientation = Orientation.Horizontal };
         previews.Children.Add(original);

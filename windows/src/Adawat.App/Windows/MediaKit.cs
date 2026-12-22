@@ -51,12 +51,17 @@ public sealed class MediaSession : IDisposable
         Player = new MediaElement { LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Manual, ScrubbingEnabled = true, Stretch = Stretch.Uniform, Volume = 1 };
         Player.MediaOpened += (_, _) =>
         {
+            if (_disposed) return;
             _ready = true;
-            // Showing the first frame needs a play and pause; scrubbing then shows the frame at each seek.
-            Player.Play();
-            Player.Pause();
-            Player.Position = TimeSpan.Zero;
-            if (Info.HasVideo) Still.Visibility = Visibility.Collapsed;
+            if (Info.HasVideo)
+            {
+                // Showing the first frame needs a play and pause; scrubbing then shows the frame at each seek.
+                // Audio needs no first-frame cycle, and skipping it keeps the player ready to start on demand.
+                Player.Play();
+                Player.Pause();
+                Player.Position = TimeSpan.Zero;
+                Still.Visibility = Visibility.Collapsed;
+            }
             Opened?.Invoke();
             Changed?.Invoke();
         };
@@ -134,8 +139,9 @@ public sealed class MediaSession : IDisposable
     {
         if (Player == null || !_ready) return;
         if (IsPlaying) { Pause(); return; }
-        if (start is { } s) Seek(s);
-        else if (Current >= Duration - 0.05) Seek(0);
+        // Always position before playing. After the first-frame Play/Pause cycle some players ignore Play
+        // until a seek happens; doing it here makes the transport button work without pressing prev/next.
+        Seek(start ?? (Current >= Duration - 0.05 ? 0 : Current));
         _stopAt = end;
         Player.SpeedRatio = rate;
         Player.Play();
@@ -149,7 +155,7 @@ public sealed class MediaSession : IDisposable
 
     private async Task ShowStill(double time)
     {
-        if (await Frame(time, 540) is { } frame) Still.Source = frame;
+        if (await Frame(time, 540) is { } frame && !_disposed) Still.Source = frame;
     }
 
     /// <summary>A still at <paramref name="seconds"/>, for previews and frame pickers.</summary>
@@ -165,13 +171,18 @@ public sealed class MediaSession : IDisposable
         {
             for (var index = 0; index < count && !_disposed; index++)
             {
-                if (await Frame(Duration * (index + 0.5) / count, 90) is { } image) Thumbnails.Add(image);
-                StripLoaded?.Invoke();
+                if (await Frame(Duration * (index + 0.5) / count, 90) is { } image && !_disposed)
+                {
+                    Thumbnails.Add(image);
+                    StripLoaded?.Invoke();
+                }
             }
         }
         else if (Info.HasAudio)
         {
-            Waveform = await Task.Run(() => MediaOps.Waveform(File, bars));
+            var waveform = await Task.Run(() => MediaOps.Waveform(File, bars));
+            if (_disposed) return;
+            Waveform = waveform;
             StripLoaded?.Invoke();
         }
     }
@@ -181,6 +192,7 @@ public sealed class MediaSession : IDisposable
         if (_disposed) return;
         _disposed = true;
         _timer.Stop();
+        _stillTimer.Stop();
         Player?.Stop();
         Player?.Close();
     }
@@ -378,7 +390,7 @@ public sealed class PreviewPlayer : IDisposable
         _player.MediaFailed += (_, e) => { Stop(); Hud.Shared.ShowMessage(L10n.T("Could not play the preview. ") + e.ErrorException?.Message, Hud.Style.Failure); };
     }
 
-    public async void Toggle(string key, Func<Task<string>> render)
+    public async void Toggle(string key, Func<CancellationToken, Task<string>> render)
     {
         if (_disposed) return;
         if (Playing == key) { Stop(); return; }
@@ -390,7 +402,7 @@ public sealed class PreviewPlayer : IDisposable
         string? path = null;
         try
         {
-            path = await Task.Run(render);
+            path = await Task.Run(() => render(cts.Token), cts.Token);
             if (cts.IsCancellationRequested || Playing != key || _disposed)
             {
                 DeletePreview(path);
@@ -401,6 +413,11 @@ public sealed class PreviewPlayer : IDisposable
             _player.Open(new Uri(path));
             _player.Play();
             if (owned) _file = path;
+            path = null;
+        }
+        catch (OperationCanceledException)
+        {
+            DeletePreview(path);
             path = null;
         }
         catch (Exception e)
@@ -421,6 +438,7 @@ public sealed class PreviewPlayer : IDisposable
     public void Stop()
     {
         _pending?.Cancel();
+        _pending = null;
         try { _player.Stop(); _player.Close(); } catch { }
         var file = _file;
         _file = null;

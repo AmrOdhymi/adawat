@@ -255,13 +255,16 @@ public static class MediaTools
     }
 
     /// <summary>A short temporary rendering for in-window previews (channel output, bleeps).</summary>
-    public static async Task<string> PreviewAudio(string file, string filter, bool complex)
+    public static async Task<string> PreviewAudio(string file, string filter, bool complex, CancellationToken cancellation = default,
+                                                   double? start = null, double? length = null)
     {
         var output = Path.Combine(Path.GetTempPath(), "Adawat", $"preview-{Guid.NewGuid():N}.m4a");
         Directory.CreateDirectory(Path.GetDirectoryName(output)!);
         string[] args = complex ? ["-filter_complex", filter, "-map", "[a]"] : ["-vn", "-map", "0:a:0", "-af", filter];
         string[] codec = ["-c:a", FFmpeg.Aac, "-b:a", "160k"];
-        await MediaOps.Encode(file, output, [.. args, .. codec], new MediaInfo(), null);
+        string[]? input = start is { } s ? ["-ss", FFmpeg.Seconds(s), "-t", FFmpeg.Seconds(length ?? 10)] : null;
+        var context = new OperationContext(cancellation: cancellation);
+        await MediaOps.Encode(file, output, [.. args, .. codec], new MediaInfo(), null, input, context);
         return output;
     }
 
