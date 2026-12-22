@@ -679,7 +679,7 @@ public static class RedactVideoWindow
             {
                 var box = editor.Boxes[i];
                 var range = RangeOf(box);
-                var row = new Grid { Height = 28, Margin = new Thickness(0, 0, 0, 6) };
+                var row = new Grid { Height = 32, Margin = new Thickness(0, 0, 0, 6) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

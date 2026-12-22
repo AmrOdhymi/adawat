@@ -394,7 +394,14 @@ public static class MediaUI
     /// <summary>A text field holding a time such as 0:12.50; typing a time and leaving the field sets it.</summary>
     public static TextBox TimeField(double value, Action<double> set)
     {
-        var box = new TextBox { Width = 78, Height = 24, MinHeight = 24, VerticalContentAlignment = VerticalAlignment.Center, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Text = Format.Time(value), FlowDirection = FlowDirection.LeftToRight };
+        // Match the height the shared TextBox style expects and drop its vertical padding, so the time is never clipped.
+        var box = new TextBox
+        {
+            Width = 92, Height = 30, MinHeight = 30, Padding = new Thickness(7, 0, 7, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12,
+            Text = Format.Time(value), FlowDirection = FlowDirection.LeftToRight,
+        };
         void Commit() { if (Format.ParseTime(box.Text) is { } seconds) set(seconds); }
         box.LostFocus += (_, _) => Commit();
         box.KeyDown += (_, e) => { if (e.Key == Key.Enter) Commit(); };
