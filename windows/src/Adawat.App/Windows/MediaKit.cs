@@ -39,6 +39,7 @@ public sealed class MediaSession : IDisposable
     private readonly DispatcherTimer _stillTimer = new() { Interval = TimeSpan.FromMilliseconds(90) };
     private double? _stopAt;
     private bool _ready;
+    private bool _opening;
     private bool _disposed;
 
     private MediaSession(string file, MediaInfo info)
@@ -49,19 +50,17 @@ public sealed class MediaSession : IDisposable
         _timer.Tick += (_, _) => Tick();
         _stillTimer.Tick += async (_, _) => { _stillTimer.Stop(); await ShowStill(Current); };
         Player = new MediaElement { LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Manual, ScrubbingEnabled = true, Stretch = Stretch.Uniform, Volume = 1 };
+        Player.Loaded += (_, _) => BeginOpen();
         Player.MediaOpened += (_, _) =>
         {
             if (_disposed) return;
             _ready = true;
-            if (Info.HasVideo)
-            {
-                // Showing the first frame needs a play and pause; scrubbing then shows the frame at each seek.
-                // Audio needs no first-frame cycle, and skipping it keeps the player ready to start on demand.
-                Player.Play();
-                Player.Pause();
-                Player.Position = TimeSpan.Zero;
-                Still.Visibility = Visibility.Collapsed;
-            }
+            _opening = false;
+            // The open started with Play so the player could load; pause at the start before the user asks for sound.
+            Player.Pause();
+            Player.Position = TimeSpan.Zero;
+            Player.Volume = 1;
+            if (Info.HasVideo) Still.Visibility = Visibility.Collapsed;
             Opened?.Invoke();
             Changed?.Invoke();
         };
@@ -91,12 +90,24 @@ public sealed class MediaSession : IDisposable
         _ = LoadStrip(thumbnails, bars);
     }
 
+    /// <summary>Starts opening the file as soon as the player enters the window.</summary>
+    private void BeginOpen()
+    {
+        if (_disposed || _ready || _opening || Player == null) return;
+        _opening = true;
+        // With manual loaded behavior, assigning Source alone does not open the file; Play starts the
+        // open. The volume stays muted until MediaOpened pauses at the start, so nothing is heard early.
+        Player.Volume = 0;
+        Player.Play();
+    }
+
     private void Drop()
     {
         if (Player == null) return;
         Player.Close();
         Player = null;
         _ready = false;
+        _opening = false;
         Still.Visibility = Visibility.Visible;
         Changed?.Invoke();
     }
