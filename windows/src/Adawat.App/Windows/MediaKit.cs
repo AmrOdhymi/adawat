@@ -60,7 +60,12 @@ public sealed class MediaSession : IDisposable
             Player.Pause();
             Player.Position = TimeSpan.Zero;
             Player.Volume = 1;
-            if (Info.HasVideo) Still.Visibility = Visibility.Collapsed;
+            // Keep the FFmpeg still on top until playback starts, so a paused preview never shows a blank player.
+            if (Info.HasVideo)
+            {
+                Still.Visibility = Visibility.Visible;
+                RequestStill();
+            }
             Opened?.Invoke();
             Changed?.Invoke();
         };
@@ -109,6 +114,7 @@ public sealed class MediaSession : IDisposable
         _ready = false;
         _opening = false;
         Still.Visibility = Visibility.Visible;
+        if (Info.HasVideo) RequestStill();
         Changed?.Invoke();
     }
 
@@ -122,11 +128,26 @@ public sealed class MediaSession : IDisposable
         Changed?.Invoke();
     }
 
-    public void Seek(double seconds)
+    private void SetPosition(double seconds)
     {
         Current = Math.Clamp(seconds, 0, Duration);
         if (Player != null && _ready) Player.Position = TimeSpan.FromSeconds(Current);
-        else if (Info.HasVideo) { _stillTimer.Stop(); _stillTimer.Start(); }
+    }
+
+    private void RequestStill()
+    {
+        _stillTimer.Stop();
+        _stillTimer.Start();
+    }
+
+    public void Seek(double seconds)
+    {
+        SetPosition(seconds);
+        if (Info.HasVideo && !IsPlaying)
+        {
+            Still.Visibility = Visibility.Visible;
+            RequestStill();
+        }
         Changed?.Invoke();
     }
 
@@ -142,6 +163,12 @@ public sealed class MediaSession : IDisposable
         _timer.Stop();
         IsPlaying = false;
         _stopAt = null;
+        if (Info.HasVideo)
+        {
+            // Show a real frame at the stopping point instead of leaving the player's last painted surface.
+            Still.Visibility = Visibility.Visible;
+            RequestStill();
+        }
         Changed?.Invoke();
     }
 
@@ -152,7 +179,8 @@ public sealed class MediaSession : IDisposable
         if (IsPlaying) { Pause(); return; }
         // Always position before playing. After the first-frame Play/Pause cycle some players ignore Play
         // until a seek happens; doing it here makes the transport button work without pressing prev/next.
-        Seek(start ?? (Current >= Duration - 0.05 ? 0 : Current));
+        _stillTimer.Stop();
+        SetPosition(start ?? (Current >= Duration - 0.05 ? 0 : Current));
         _stopAt = end;
         Player.SpeedRatio = rate;
         Player.Play();

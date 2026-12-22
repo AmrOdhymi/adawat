@@ -322,24 +322,33 @@ public static class CropVideoWindow
         pending.Tick += async (_, _) =>
         {
             pending.Stop();
-            if (media.IsOpen) return;
+            if (media.IsPlaying) return;
             var version = ++frameVersion;
             var at = media.Current;
-            if (await media.Frame(at, 1080) is { } frame && version == frameVersion && !media.IsOpen) editor.Source = frame;
+            if (await media.Frame(at, 1080) is { } frame && version == frameVersion && !media.IsPlaying) editor.Source = frame;
         };
         scrub.ValueChanged += (_, _) =>
         {
             if (syncing) return;
             media.Seek(scrub.Value);
         };
-        media.Opened += () => { editor.ShowPicture(false); pending.Stop(); };
         media.Changed += () =>
         {
+            if (media.IsPlaying)
+            {
+                editor.ShowPicture(false);
+                pending.Stop();
+            }
+            else
+            {
+                editor.ShowPicture(true);
+                pending.Stop();
+                pending.Start();
+            }
             if (syncing) return;
             syncing = true;
             scrub.Value = Math.Clamp(media.Current, scrub.Minimum, scrub.Maximum);
             syncing = false;
-            if (!media.IsOpen) { pending.Stop(); pending.Start(); }
         };
         window.Closed += (_, _) => pending.Stop();
         stack.Children.Add(scrub);
@@ -595,22 +604,20 @@ public static class RedactVideoWindow
         editor.Visible = box => { var r = RangeOf(box); return r.Start <= media.Current + 0.001 && media.Current <= r.End + 0.001; };
         if (media.Player != null)
         {
-            // The player sits under the boxes and shows each frame itself once it has opened the file.
+            // The player sits under the boxes and plays the video; the FFmpeg frame stays visible while paused.
             var player = media.Player;
             editor.SetUnderlay(player, hidePicture: false);
-            media.Opened += () => editor.ShowPicture(false);
         }
         var pending = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         var frameVersion = 0;
         pending.Tick += async (_, _) =>
         {
             pending.Stop();
-            if (media.IsOpen) return;
+            if (media.IsPlaying) return;
             var version = ++frameVersion;
             var at = media.Current;
-            if (await media.Frame(at, 720) is { } frame && version == frameVersion && !media.IsOpen) editor.Source = frame;
+            if (await media.Frame(at, 720) is { } frame && version == frameVersion && !media.IsPlaying) editor.Source = frame;
         };
-        media.Opened += () => pending.Stop();
         Action rows_ = () => { };
         void Paint() => editor.Fill = blur ? new SolidColorBrush(Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF)) : new SolidColorBrush(color);
         Paint();
@@ -732,8 +739,18 @@ public static class RedactVideoWindow
         editor.SelectionChanged += () => { whole.IsEnabled = trash.IsEnabled = editor.Selected != null; };
         media.Changed += () =>
         {
+            if (media.IsPlaying)
+            {
+                editor.ShowPicture(false);
+                pending.Stop();
+            }
+            else
+            {
+                editor.ShowPicture(true);
+                pending.Stop();
+                pending.Start();
+            }
             editor.Draw();
-            if (!media.IsOpen) { pending.Stop(); pending.Start(); }
         };
         window.Body = stack;
         save.IsDefault = true;
