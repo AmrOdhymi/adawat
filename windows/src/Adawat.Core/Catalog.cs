@@ -187,6 +187,7 @@ public static class Catalog
                 ops.Add(Tool("video.split", "Split Video", "Split", Icons.Split, NeedsWindow, "split"));
                 ops.Add(Tool("video.redact", "Redact Video", "Redact", Icons.Redact, NeedsWindow, "redact-video"));
                 ops.Add(Tool("video.channels", "Convert Channels", "Channels", Icons.Channels, NeedsWindow, "channels"));
+                ops.Add(Tool("video.bleep", "Bleep Video", "Bleep", Icons.Bleep, NeedsWindow, "bleep"));
             }
             else
             {

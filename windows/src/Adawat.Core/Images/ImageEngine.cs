@@ -40,6 +40,14 @@ public static class ImageEngine
         copy.Write(path, format.Magick);
     }
 
+    /// <summary>Saves all frames of an animation or multi-page TIFF in one file.</summary>
+    public static void Save(MagickImageCollection images, ImageFormat format, string path, double quality, bool keepMetadata = true)
+    {
+        using var copy = (MagickImageCollection)images.Clone();
+        foreach (var image in copy) Prepare((MagickImage)image, format, quality, keepMetadata);
+        copy.Write(path, format.Magick);
+    }
+
     private static void Prepare(MagickImage image, ImageFormat format, double quality, bool keepMetadata)
     {
         image.Format = format.Magick;
@@ -64,8 +72,14 @@ public static class ImageEngine
         if (format == ImageFormat.Png) image.Settings.SetDefine(MagickFormat.Png, "compression-level", "9");
         if (format == ImageFormat.Ico)
         {
-            if (Math.Max(image.Width, image.Height) > 256) image.Resize(new MagickGeometry(256, 256));
-            image.Settings.SetDefine(MagickFormat.Ico, "auto-resize", "256,128,64,48,32,16");
+            // Only large square pictures get the standard icon sizes; smaller or non-square ones stay one image,
+            // so saving an icon never upscales or stretches it.
+            if (image.Width == image.Height && image.Width > 256)
+            {
+                image.Resize(new MagickGeometry(256, 256));
+                image.Settings.SetDefine(MagickFormat.Ico, "auto-resize", "256,128,64,48,32,16");
+            }
+            else if (Math.Max(image.Width, image.Height) > 256) image.Resize(new MagickGeometry(256, 256));
         }
         if (format == ImageFormat.Gif) image.Quantize(new QuantizeSettings { Colors = 256, DitherMethod = DitherMethod.FloydSteinberg });
     }

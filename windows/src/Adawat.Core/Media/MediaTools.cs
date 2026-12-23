@@ -354,9 +354,20 @@ public static class MediaTools
         return output;
     }
 
+    /// <summary>A layout name the pan filter accepts for the reported channel layout, or a plain channel count.</summary>
+    private static string BleepLayout(int channels, string? layout)
+    {
+        if (layout != null && (layout.Equals("stereo", StringComparison.OrdinalIgnoreCase) && channels == 2
+                               || ChannelLayouts.TryGetValue(layout, out var mapped) && mapped.Length == channels))
+            return layout;
+        return $"{channels}c";
+    }
+
     /// <summary>The bleep filter graph. <paramref name="offset"/> and <paramref name="length"/> preview a slice of the file,
-    /// shifting the ranges so the filter's timestamps (which start at zero) still line up.</summary>
-    public static string BleepFilter(IReadOnlyList<(double Start, double End)> ranges, double duration, double offset = 0, double? length = null)
+    /// shifting the ranges so the filter's timestamps (which start at zero) still line up. The tone is laid out like
+    /// the source, so stereo and surround files keep their channels instead of collapsing to mono.</summary>
+    public static string BleepFilter(IReadOnlyList<(double Start, double End)> ranges, double duration, double offset = 0, double? length = null,
+                                     int channels = 1, string? layout = null)
     {
         var window = length ?? duration;
         var end = offset + window;
@@ -369,8 +380,19 @@ public static class MediaTools
         }
         if (active.Count == 0) return "[0:a:0]aresample=48000[a]";
         var windows = string.Join("+", active.Select(r => $"between(t\\,{N(r.Start)}\\,{N(r.End)})"));
-        return $"[0:a:0]aresample=48000,volume=0:enable='{windows}'[muted];"
-             + $"sine=frequency=1000:sample_rate=48000:duration={N(window)},volume=0.3,volume=0:enable='not({windows})'[tone];"
+        var source = "aresample=48000";
+        var tone = $"sine=frequency=1000:sample_rate=48000:duration={N(window)},volume=0.3";
+        var count = Math.Max(1, channels);
+        if (count > 1)
+        {
+            var name = BleepLayout(count, layout);
+            var identity = string.Join("|", Enumerable.Range(0, count).Select(i => $"c{i}=c{i}"));
+            var duplicate = string.Join("|", Enumerable.Range(0, count).Select(i => $"c{i}=c0"));
+            source += $",pan={name}|{identity}";
+            tone += $",pan={name}|{duplicate}";
+        }
+        return $"[0:a:0]{source},volume=0:enable='{windows}'[muted];"
+             + $"{tone},volume=0:enable='not({windows})'[tone];"
              + "[muted][tone]amix=inputs=2:duration=first:normalize=0[a]";
     }
 
@@ -383,8 +405,12 @@ public static class MediaTools
         if (!info.HasAudio) throw new AdawatException("This file has no audio track.");
         var ext = target != null ? FileKinds.Ext(target) : FileKinds.Ext(file);
         var output = target ?? Output.PathFor(file, ext, "bleeped");
-        var args = new List<string> { "-filter_complex", BleepFilter(ranges, info.Duration), "-map", "0:v?", "-map", "[a]", "-map_metadata", "0" };
-        if (target == null) args.AddRange(["-c:v", "copy"]);
+        var args = new List<string>
+        {
+            "-filter_complex", BleepFilter(ranges, info.Duration, channels: info.AudioChannels, layout: info.AudioLayout),
+            "-map", "0:v?", "-map", "[a]", "-map_metadata", "0", "-c:v", "copy",
+        };
+        if (ext is "mp4" or "mov" or "m4v") args.AddRange(["-movflags", "+faststart"]);
         args.AddRange(MediaOps.AudioCodec(ext, info.AudioBits >= 24));
         await MediaOps.Encode(file, output, args, info, context?.ProgressFor(0, 1), context: context);
         return output;

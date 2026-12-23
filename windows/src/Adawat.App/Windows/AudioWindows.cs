@@ -309,7 +309,7 @@ public static class ChannelsWindow
     }
 }
 
-/// <summary>Bleep Audio: sections drawn on a layer over the waveform, previewed with the bleeps, then saved.</summary>
+/// <summary>Bleep: sections drawn on a layer over the waveform or video timeline, previewed with the bleeps, then saved.</summary>
 public static class BleepWindow
 {
     public static Window? Make(IReadOnlyList<string> files) => MediaUI.Open(files, Build);
@@ -320,18 +320,22 @@ public static class BleepWindow
     {
         var sections = new List<Section>();
         Section? selected = null;
+        var video = media.Info.HasVideo;
+        var name = video ? "Bleep Video" : "Bleep Audio";
+        var kind = video ? "Video" : "Audio";
         var preview = new PreviewPlayer();
-        var window = new ToolWindow("Bleep Audio", 540);
+        var window = new ToolWindow(name, video ? 600 : 540);
         var stack = new StackPanel();
-        stack.Children.Add(MediaUI.AudioHost(media));
-        var header = new DockPanel { LastChildFill = false };
+        if (video) stack.Children.Add(MediaUI.Stage(media, 240));
+        else stack.Children.Add(MediaUI.AudioHost(media));
+        var header = new DockPanel { LastChildFill = false, Margin = new Thickness(0, video ? 10 : 0, 0, 0) };
         var title = new StackPanel { Orientation = Orientation.Horizontal };
         title.Children.Add(UI.Text("Bleeps", 12, FontWeights.SemiBold));
         var count = UI.Text("0", 12, color: Theme.Muted).Pad(6, 0);
         title.Children.Add(count);
         DockPanel.SetDock(title, Dock.Left);
         header.Children.Add(title);
-        var entire = UI.Button("Bleep Entire Audio", () => { });
+        var entire = UI.Button($"Bleep Entire {kind}", () => { });
         var addHere = UI.Button("Add bleep at playhead", () => { });
         addHere.Margin = new Thickness(0, 0, 6, 0);
         DockPanel.SetDock(entire, Dock.Right);
@@ -344,13 +348,13 @@ public static class BleepWindow
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var labels = new StackPanel();
-        labels.Children.Add(new Border { Height = 36, Child = UI.Text("Bleep", 11, color: Theme.Muted) });
-        labels.Children.Add(new Border { Height = 76, Child = UI.Text("Audio", 11, color: Theme.Muted) });
+        labels.Children.Add(new Border { Height = video ? 58 : 36, Child = UI.Text("Bleep", 11, color: Theme.Muted) });
+        labels.Children.Add(new Border { Height = 76, Child = UI.Text(kind, 11, color: Theme.Muted) });
         grid.Children.Add(labels);
         var lanes = new StackPanel();
         Grid.SetColumn(lanes, 1);
         grid.Children.Add(lanes);
-        var layer = new Timeline(media, 30) { Levels = [], ShowPlayhead = true, Margin = new Thickness(0, 3, 0, 3) };
+        var layer = new Timeline(media, video ? 52 : 30) { Levels = [], ShowPlayhead = true, Margin = new Thickness(0, 3, 0, 3) };
         lanes.Children.Add(layer);
         var wave = new Timeline(media, 70);
         lanes.Children.Add(wave.Pad(0, 3));
@@ -363,7 +367,10 @@ public static class BleepWindow
         ends.Children.Add(total);
         lanes.Children.Add(ends);
         stack.Children.Add(grid);
-        stack.Children.Add(UI.Caption("Drag across the Bleep layer to add a section, then drag a section or either edge to adjust it. Delete removes the selected one. Click the waveform to move the start point; With Bleeps previews 12 seconds from there.").Pad(0, 6));
+        if (video) stack.Children.Add(MediaUI.Transport(media).Pad(0, 4));
+        stack.Children.Add(UI.Caption(video
+            ? "Drag across the Bleep layer to add a section, then drag a section or either edge to adjust it. Delete removes the selected one. Click the timeline to move the start point; With Bleeps previews 12 seconds of the bleeped audio from there."
+            : "Drag across the Bleep layer to add a section, then drag a section or either edge to adjust it. Delete removes the selected one. Click the waveform to move the start point; With Bleeps previews 12 seconds from there.").Pad(0, 6));
         stack.Children.Add(UI.Divider());
         var previewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         var original = UI.Button("Original", () => preview.Toggle("original", _ => Task.FromResult(media.File)));
@@ -372,7 +379,7 @@ public static class BleepWindow
             var offset = Math.Clamp(media.Current, 0, Math.Max(0, media.Duration - 0.5));
             var length = Math.Min(12, Math.Max(0.5, media.Duration - offset));
             var ranges = sections.Select(s => (s.Start, s.End)).OrderBy(r => r.Start).ToList();
-            var filter = MediaTools.BleepFilter(ranges, media.Duration, offset, length);
+            var filter = MediaTools.BleepFilter(ranges, media.Duration, offset, length, media.Info.AudioChannels, media.Info.AudioLayout);
             return token => MediaTools.PreviewAudio(media.File, filter, true, token, offset, length);
         }
         var bleeped = UI.Button("With Bleeps", () => preview.Toggle("bleeped", RenderBleeped()), icon: "\uE768");
@@ -486,7 +493,7 @@ public static class BleepWindow
         {
             var ranges = sections.Select(s => (s.Start, s.End)).OrderBy(r => r.Start).ToList();
             window.Close();
-            Runner.Run("Bleep Audio", [media.File], async (f, c) => [await MediaTools.Bleep(f[0], ranges, c)]);
+            Runner.Run(name, [media.File], async (f, c) => [await MediaTools.Bleep(f[0], ranges, c)]);
         };
         window.Body = stack;
         window.Leading(reset);

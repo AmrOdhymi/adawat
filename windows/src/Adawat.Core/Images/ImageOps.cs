@@ -177,17 +177,36 @@ public static class ImageOps
                 context.Report($"Rotating {index + 1} of {files.Count}");
                 context.Progress((double)index / files.Count);
                 var file = files[index];
-                var output = Output.PathFor(file, Path.GetExtension(file).TrimStart('.'), "rotated");
+                var source = ImageFormat.Of(file);
+                // GIF keeps its frames here; ICO and formats this build cannot write become PNG, as in edited copies.
+                var format = source == ImageFormat.Gif ? ImageFormat.Gif
+                           : source == null || source == ImageFormat.Ico || !source.CanWrite ? ImageFormat.Png
+                           : source;
+                var output = Output.PathFor(file, format.Ext, "rotated");
                 await Task.Run(() =>
                 {
-                    if (ImageFormat.Of(file) == ImageFormat.Jpeg && ExifOrientation.TryRotate(File.ReadAllBytes(file)) is { } rotated)
+                    if (format == ImageFormat.Jpeg && ExifOrientation.TryRotate(File.ReadAllBytes(file)) is { } rotated)
                     {
                         File.WriteAllBytes(output, rotated);
                         return;
                     }
+                    if (format == ImageFormat.Gif || format == ImageFormat.Tiff)
+                    {
+                        using var original = new MagickImageCollection(file);
+                        if (format == ImageFormat.Gif) original.Coalesce();
+                        using var frames = (MagickImageCollection)original.Clone();
+                        foreach (var frame in frames)
+                        {
+                            frame.AutoOrient();
+                            frame.Rotate(90);
+                            frame.ResetPage();
+                        }
+                        ImageEngine.Save(frames, format, output, 0.95);
+                        return;
+                    }
                     using var image = ImageEngine.Load(file);
                     image.Rotate(90);
-                    ImageEngine.Save(image, ImageFormat.Of(file) ?? ImageFormat.Png, output, 0.95);
+                    ImageEngine.Save(image, format, output, 0.95);
                 }, context.Cancellation);
                 outputs.Add(output);
             }
