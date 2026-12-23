@@ -146,7 +146,7 @@ public static class Catalog
             ops.Add(Tool("image.metadata", "Edit Metadata", "Metadata", Icons.Metadata, ImageOps.RemoveMetadata, single ? "metadata" : null));
             if (single)
             {
-                // One petal for the editors; Rotate stays a one-click action of its own.
+                // One petal for the editors; Rotate has its own preview window below.
                 ops.Add(Tool("image.edit", "Edit Image", "Edit", Icons.Edit, NeedsWindow, "image-editor"));
             }
             else
@@ -154,7 +154,7 @@ public static class Catalog
                 ops.Add(Tool("image.frame", "Add Background", "Add BG", Icons.Background, (f, c) => Frames.Apply(f, new FrameOptions(), c), "frame"));
                 ops.Add(Tool("image.crop", "Crop", null, Icons.Crop, ImageOps.SquareCrop, "crop"));
             }
-            ops.Add(Tool("image.rotate", "Rotate", null, Icons.Rotate, ImageOps.Rotate));
+            ops.Add(Tool("image.rotate", "Rotate", null, Icons.Rotate, ImageOps.Rotate, "rotate-image"));
             ops.Add(Tool("image.ocr", "Copy Text", "Text", Icons.Text, ImageOps.ExtractText));
             ops.Add(Tool("image.qr", "Read QR Code", "QR Code", Icons.Qr, ImageOps.ReadQrCodes, producesFiles: false));
             if (!single)

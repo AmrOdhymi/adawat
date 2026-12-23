@@ -166,8 +166,17 @@ public static class ImageOps
     }
 
     /// <summary>A quarter turn clockwise. JPEGs only change their orientation tag, so no quality is lost.</summary>
-    public static async Task<IReadOnlyList<string>> Rotate(IReadOnlyList<string> files, OperationContext context)
+    public static Task<IReadOnlyList<string>> Rotate(IReadOnlyList<string> files, OperationContext context) =>
+        Rotate(files, new RotateOptions(), context);
+
+    /// <summary>Turns and/or flips the pictures. JPEGs keep their image data for 90° turns without a flip; other turns
+    /// and flips are re-saved. GIF and TIFF keep all their frames.</summary>
+    public static async Task<IReadOnlyList<string>> Rotate(IReadOnlyList<string> files, RotateOptions options, OperationContext context)
     {
+        if (!options.HasChanges) throw new AdawatException("Choose an angle or flip first.");
+        var angle = options.NormalizedAngle;
+        var quarter = options.IsQuarterTurn;
+        var turns = quarter ? (int)Math.Round(angle / 90) % 4 : 0;
         var outputs = new List<string>();
         try
         {
@@ -185,10 +194,20 @@ public static class ImageOps
                 var output = Output.PathFor(file, format.Ext, "rotated");
                 await Task.Run(() =>
                 {
-                    if (format == ImageFormat.Jpeg && ExifOrientation.TryRotate(File.ReadAllBytes(file)) is { } rotated)
+                    if (format == ImageFormat.Jpeg && quarter && !options.Flips && turns > 0)
                     {
-                        File.WriteAllBytes(output, rotated);
-                        return;
+                        var rotated = File.ReadAllBytes(file);
+                        var lossless = true;
+                        for (var turn = 0; turn < turns; turn++)
+                        {
+                            if (ExifOrientation.TryRotate(rotated) is { } next) rotated = next;
+                            else { lossless = false; break; }
+                        }
+                        if (lossless)
+                        {
+                            File.WriteAllBytes(output, rotated);
+                            return;
+                        }
                     }
                     if (format == ImageFormat.Gif || format == ImageFormat.Tiff)
                     {
@@ -198,14 +217,14 @@ public static class ImageOps
                         foreach (var frame in frames)
                         {
                             frame.AutoOrient();
-                            frame.Rotate(90);
+                            ApplyTurn(frame, options, angle);
                             frame.ResetPage();
                         }
                         ImageEngine.Save(frames, format, output, 0.95);
                         return;
                     }
                     using var image = ImageEngine.Load(file);
-                    image.Rotate(90);
+                    ApplyTurn(image, options, angle);
                     ImageEngine.Save(image, format, output, 0.95);
                 }, context.Cancellation);
                 outputs.Add(output);
@@ -216,6 +235,18 @@ public static class ImageOps
         {
             foreach (var output in outputs) MediaOps.TryDelete(output);
             throw;
+        }
+    }
+
+    private static void ApplyTurn(IMagickImage<byte> image, RotateOptions options, double angle)
+    {
+        if (options.FlipHorizontal) image.Flop();
+        if (options.FlipVertical) image.Flip();
+        if (angle > 0.0001)
+        {
+            // Free turns expose corners; keep them transparent where the picture can hold alpha and white elsewhere.
+            image.BackgroundColor = image.HasAlpha ? MagickColors.Transparent : MagickColors.White;
+            image.Rotate(angle);
         }
     }
 

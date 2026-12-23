@@ -309,7 +309,7 @@ public static class ChannelsWindow
     }
 }
 
-/// <summary>Bleep: sections drawn on a layer over the waveform or video timeline, previewed with the bleeps, then saved.</summary>
+/// <summary>Bleep: a dedicated bleep lane, a waveform or video timeline, a preview of the bleeped sound, then save.</summary>
 public static class BleepWindow
 {
     public static Window? Make(IReadOnlyList<string> files) => MediaUI.Open(files, Build);
@@ -323,12 +323,18 @@ public static class BleepWindow
         var video = media.Info.HasVideo;
         var name = video ? "Bleep Video" : "Bleep Audio";
         var kind = video ? "Video" : "Audio";
+        var minLength = Math.Min(0.05, Math.Max(0.001, media.Duration / 4));
         var preview = new PreviewPlayer();
-        var window = new ToolWindow(name, video ? 600 : 540);
+        var window = new ToolWindow(name, video ? 620 : 560);
         var stack = new StackPanel();
         if (video) stack.Children.Add(MediaUI.Stage(media, 240));
         else stack.Children.Add(MediaUI.AudioHost(media));
-        var header = new DockPanel { LastChildFill = false, Margin = new Thickness(0, video ? 10 : 0, 0, 0) };
+
+        void StopPreview() { if (preview.Playing != null) preview.Stop(); }
+        // The normal transport plays the original sound; stop the bleeped preview so the two never overlap.
+        stack.Children.Add(MediaUI.Transport(media, () => { StopPreview(); media.Play(); }, frames: video).Pad(0, video ? 6 : 4));
+
+        var header = new DockPanel { LastChildFill = false, Margin = new Thickness(0, video ? 4 : 2, 0, 0) };
         var title = new StackPanel { Orientation = Orientation.Horizontal };
         title.Children.Add(UI.Text("Bleeps", 12, FontWeights.SemiBold));
         var count = UI.Text("0", 12, color: Theme.Muted).Pad(6, 0);
@@ -336,28 +342,26 @@ public static class BleepWindow
         DockPanel.SetDock(title, Dock.Left);
         header.Children.Add(title);
         var entire = UI.Button($"Bleep Entire {kind}", () => { });
-        var addHere = UI.Button("Add bleep at playhead", () => { });
-        addHere.Margin = new Thickness(0, 0, 6, 0);
         DockPanel.SetDock(entire, Dock.Right);
-        DockPanel.SetDock(addHere, Dock.Right);
         header.Children.Add(entire);
-        header.Children.Add(addHere);
         stack.Children.Add(header);
 
         var grid = new Grid { Margin = new Thickness(0, 10, 0, 0) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var labels = new StackPanel();
-        labels.Children.Add(new Border { Height = video ? 58 : 36, Child = UI.Text("Bleep", 11, color: Theme.Muted) });
-        labels.Children.Add(new Border { Height = 76, Child = UI.Text(kind, 11, color: Theme.Muted) });
+        labels.Children.Add(new Border { Height = 46, Child = UI.Text("Bleeps", 11, color: Theme.Muted) });
+        labels.Children.Add(new Border { Height = video ? 58 : 68, Child = UI.Text(kind, 11, color: Theme.Muted) });
         grid.Children.Add(labels);
         var lanes = new StackPanel();
         Grid.SetColumn(lanes, 1);
         grid.Children.Add(lanes);
-        var layer = new Timeline(media, video ? 52 : 30) { Levels = [], ShowPlayhead = true, Margin = new Thickness(0, 3, 0, 3) };
+
+        // A plain lane with no thumbnails or waveform: only bleep sections live here.
+        var layer = new Timeline(media, 46) { Levels = [], ShowMedia = false, ShowPlayhead = true, Margin = new Thickness(0, 2, 0, 2) };
         lanes.Children.Add(layer);
-        var wave = new Timeline(media, 70);
-        lanes.Children.Add(wave.Pad(0, 3));
+        var track = new Timeline(media, video ? 58 : 68);
+        lanes.Children.Add(track.Pad(0, 2));
         var ends = new DockPanel { LastChildFill = false, FlowDirection = FlowDirection.LeftToRight };
         var zero = UI.Text("0:00.00", 10, color: Theme.Muted);
         var total = UI.Text(Format.Time(media.Duration), 10, color: Theme.Muted);
@@ -367,13 +371,34 @@ public static class BleepWindow
         ends.Children.Add(total);
         lanes.Children.Add(ends);
         stack.Children.Add(grid);
-        if (video) stack.Children.Add(MediaUI.Transport(media).Pad(0, 4));
-        stack.Children.Add(UI.Caption(video
-            ? "Drag across the Bleep layer to add a section, then drag a section or either edge to adjust it. Delete removes the selected one. Click the timeline to move the start point; With Bleeps previews 12 seconds of the bleeped audio from there."
-            : "Drag across the Bleep layer to add a section, then drag a section or either edge to adjust it. Delete removes the selected one. Click the waveform to move the start point; With Bleeps previews 12 seconds from there.").Pad(0, 6));
-        stack.Children.Add(UI.Divider());
+
+        // Exact time fields for the selected bleep; always present so the window does not jump when selection changes.
         var previewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-        var original = UI.Button("Original", () => preview.Toggle("original", _ => Task.FromResult(media.File)));
+        Button remove = null!, bleeped = null!, reset = null!, save = null!;
+        TextBox startField = null!, endField = null!;
+        var selectedRow = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 8, 0, 0) };
+        startField = MediaUI.TimeField(0, t => SetSelectedStart(t));
+        endField = MediaUI.TimeField(0, t => SetSelectedEnd(t));
+        var fields = new StackPanel { Orientation = Orientation.Horizontal };
+        fields.Children.Add(UI.Text("Bleep", 12, color: Theme.Muted));
+        fields.Children.Add(new Border { Width = 8 });
+        fields.Children.Add(UI.Text("Start", 12, color: Theme.Muted));
+        fields.Children.Add(new Border { Width = 6 });
+        fields.Children.Add(startField);
+        fields.Children.Add(new Border { Width = 10 });
+        fields.Children.Add(UI.Text("End", 12, color: Theme.Muted));
+        fields.Children.Add(new Border { Width = 6 });
+        fields.Children.Add(endField);
+        DockPanel.SetDock(fields, Dock.Left);
+        selectedRow.Children.Add(fields);
+        remove = UI.IconButton("\uE74D", () => { }, "Remove selected bleep", 28);
+        DockPanel.SetDock(remove, Dock.Right);
+        selectedRow.Children.Add(remove);
+        stack.Children.Add(selectedRow);
+
+        stack.Children.Add(UI.Caption("Drag across the Bleeps lane to add a bleep. Drag a bleep to move it, or either end to resize it; click empty space to move the playhead. Delete removes the selected bleep. With Bleeps previews 12 seconds of the bleeped audio from the playhead.").Pad(0, 6));
+        stack.Children.Add(UI.Divider());
+
         Func<CancellationToken, Task<string>> RenderBleeped()
         {
             var offset = Math.Clamp(media.Current, 0, Math.Max(0, media.Duration - 0.5));
@@ -382,87 +407,178 @@ public static class BleepWindow
             var filter = MediaTools.BleepFilter(ranges, media.Duration, offset, length, media.Info.AudioChannels, media.Info.AudioLayout);
             return token => MediaTools.PreviewAudio(media.File, filter, true, token, offset, length);
         }
-        var bleeped = UI.Button("With Bleeps", () => preview.Toggle("bleeped", RenderBleeped()), icon: "\uE768");
+        bleeped = UI.Button("With Bleeps", () => { }, icon: "\uE768");
+        bleeped.Click += (_, _) =>
+        {
+            if (preview.Playing == "bleeped") { preview.Stop(); return; }
+            media.Pause();
+            preview.Toggle("bleeped", RenderBleeped());
+        };
         previewTimer.Tick += (_, _) =>
         {
             previewTimer.Stop();
             if (preview.Playing == "bleeped") preview.Restart("bleeped", RenderBleeped());
         };
-        var previews = new StackPanel { Orientation = Orientation.Horizontal };
-        previews.Children.Add(original);
-        previews.Children.Add(new Border { Width = 6 });
-        previews.Children.Add(bleeped);
-        stack.Children.Add(UI.Row("Preview", previews, 36));
-        var reset = UI.Button("Reset", () => { });
-        var save = UI.Button("Save Bleeped Copy", () => { }, primary: true);
+        stack.Children.Add(UI.Row("Preview", bleeped, 36));
+        reset = UI.Button("Reset", () => { });
+        save = UI.Button("Save Bleeped Copy", () => { }, primary: true);
+
+        void RemoveSelected()
+        {
+            if (selected == null) return;
+            sections.Remove(selected);
+            selected = null;
+            Refresh();
+        }
+
+        void SetSelectedStart(double t)
+        {
+            if (selected == null) return;
+            selected.Start = Math.Clamp(t, 0, Math.Max(0, selected.End - minLength));
+            if (selected.End - selected.Start < minLength) selected.End = Math.Min(media.Duration, selected.Start + minLength);
+            Refresh();
+        }
+
+        void SetSelectedEnd(double t)
+        {
+            if (selected == null) return;
+            var lower = Math.Min(media.Duration, selected.Start + minLength);
+            selected.End = Math.Clamp(t, lower, media.Duration);
+            if (selected.End - selected.Start < minLength) selected.Start = Math.Max(0, selected.End - minLength);
+            Refresh();
+        }
 
         void Refresh()
         {
+            if (selected != null && !sections.Contains(selected)) selected = null;
             count.Text = L10n.T($"{sections.Count}");
+            selectedRow.IsEnabled = selected != null;
+            remove.IsEnabled = selected != null;
             reset.IsEnabled = save.IsEnabled = bleeped.IsEnabled = sections.Count > 0;
+            if (selected != null)
+            {
+                if (!startField.IsKeyboardFocused) startField.Text = Format.Time(selected.Start);
+                if (!endField.IsKeyboardFocused) endField.Text = Format.Time(selected.End);
+            }
+            else if (!startField.IsKeyboardFocused && !endField.IsKeyboardFocused)
+            {
+                startField.Text = Format.Time(0);
+                endField.Text = Format.Time(0);
+            }
+            if (sections.Count == 0 && preview.Playing == "bleeped") preview.Stop();
             layer.InvalidateVisual();
-            if (preview.Playing == "bleeped") { previewTimer.Stop(); previewTimer.Start(); }
+            if (preview.Playing == "bleeped" && sections.Count > 0) { previewTimer.Stop(); previewTimer.Start(); }
         }
-        var trackBrush = Theme.InkTint(0x0D);
+
+        var trackBrush = Theme.InkTint(0x10);
         layer.Overlay = (dc, w, h) =>
         {
+            dc.PushClip(new RectangleGeometry(new Rect(0, 0, w, h), Theme.SmallRadiusValue, Theme.SmallRadiusValue));
             dc.DrawRoundedRectangle(trackBrush, null, new Rect(0, 0, w, h), Theme.SmallRadiusValue, Theme.SmallRadiusValue);
+            if (sections.Count == 0)
+            {
+                var hint = new FormattedText(L10n.T("Drag here to add a bleep"), CultureInfo.CurrentUICulture, Theme.Direction,
+                    new Typeface(Theme.Font, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), 11, Theme.Muted, 1.0);
+                dc.DrawText(hint, new Point((w - hint.Width) / 2, (h - hint.Height) / 2));
+                dc.Pop();
+                return;
+            }
             foreach (var s in sections)
             {
                 var x1 = layer.XAt(s.Start);
                 var x2 = layer.XAt(s.End);
-                var rect = new Rect(x1, 0, Math.Max(8, x2 - x1), h);
-                var fill = Color.FromArgb((byte)(s == selected ? 0xD9 : 0x99), Theme.AccentColor.R, Theme.AccentColor.G, Theme.AccentColor.B);
+                var rect = new Rect(Math.Min(x1, w - 1), 0, Math.Max(6, x2 - x1), h);
+                var fill = Color.FromArgb((byte)(s == selected ? 0xDD : 0xA6), Theme.AccentColor.R, Theme.AccentColor.G, Theme.AccentColor.B);
                 dc.DrawRoundedRectangle(new SolidColorBrush(fill), null, rect, Theme.SmallRadiusValue, Theme.SmallRadiusValue);
-                dc.DrawRoundedRectangle(Theme.OnAccent, null, new Rect(rect.X + 4, h / 2 - 7, 2, 14), 1, 1);
-                dc.DrawRoundedRectangle(Theme.OnAccent, null, new Rect(rect.Right - 6, h / 2 - 7, 2, 14), 1, 1);
-                var text = new FormattedText(L10n.T("Bleep"), CultureInfo.CurrentUICulture, Theme.Direction, new Typeface(Theme.Font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 10, Theme.OnAccent, 1.0);
-                if (text.Width < rect.Width - 16) dc.DrawText(text, new Point(rect.X + (rect.Width - text.Width) / 2 + (Theme.Direction == FlowDirection.RightToLeft ? text.Width : 0), (h - text.Height) / 2));
+                if (s == selected)
+                    dc.DrawRoundedRectangle(null, new Pen(Theme.Ink, 1.5), new Rect(rect.X + 0.75, 0.75, Math.Max(1, rect.Width - 1.5), Math.Max(1, h - 1.5)), Theme.SmallRadiusValue, Theme.SmallRadiusValue);
+                dc.DrawRoundedRectangle(Theme.OnAccent, null, new Rect(rect.X + 4, h / 2 - 8, 2.5, 16), 1.25, 1.25);
+                dc.DrawRoundedRectangle(Theme.OnAccent, null, new Rect(rect.Right - 6.5, h / 2 - 8, 2.5, 16), 1.25, 1.25);
+                var text = new FormattedText(L10n.T("Bleep"), CultureInfo.CurrentUICulture, Theme.Direction,
+                    new Typeface(Theme.Font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 10, Theme.OnAccent, 1.0);
+                if (text.Width < rect.Width - 20)
+                    dc.DrawText(text, new Point(rect.X + (rect.Width - text.Width) / 2 + (Theme.Direction == FlowDirection.RightToLeft ? text.Width : 0), (h - text.Height) / 2));
             }
+            dc.Pop();
         };
-        // Dragging empty space adds a section; dragging a section moves it; dragging near an edge resizes it.
+        // 0 none, 1 move, 2 resize start, 3 resize end, 4 draw a new section.
         var mode = 0;
-        double startTime = 0;
+        double pressTime = 0;
         (double Start, double End) origin = default;
+        Section? previous = null;
+        var newSection = false;
         layer.Pressed = (t, p) =>
         {
-            startTime = t;
-            var edge = 6 * media.Duration / Math.Max(1, layer.ActualWidth);
-            selected = sections.FirstOrDefault(s => Math.Abs(s.Start - t) < edge);
-            mode = 1;
-            if (selected == null) { selected = sections.FirstOrDefault(s => Math.Abs(s.End - t) < edge); mode = 2; }
-            if (selected == null) { selected = sections.FirstOrDefault(s => s.Start <= t && t <= s.End); mode = 0; }
-            if (selected == null) { selected = new Section { Start = t, End = t }; sections.Add(selected); mode = 3; }
-            origin = (selected.Start, selected.End);
+            pressTime = t;
+            previous = selected;
+            var edge = Math.Max(0.001, 7 * media.Duration / Math.Max(1, layer.ActualWidth));
+            bool NearStart(Section s) => Math.Abs(s.Start - t) <= edge;
+            bool NearEnd(Section s) => Math.Abs(s.End - t) <= edge;
+            bool Covers(Section s) => s.Start <= t && t <= s.End;
+            Section? hit = null;
+            // Prefer the selected bleep, then the last one in the list, so overlapping sections remain reachable.
+            if (selected != null && sections.Contains(selected) && (NearStart(selected) || NearEnd(selected) || Covers(selected))) hit = selected;
+            if (hit == null)
+            {
+                for (var i = sections.Count - 1; i >= 0; i--)
+                    if (NearStart(sections[i]) || NearEnd(sections[i]) || Covers(sections[i])) { hit = sections[i]; break; }
+            }
+            if (hit == null)
+            {
+                selected = new Section { Start = t, End = t };
+                sections.Add(selected);
+                mode = 4;
+                newSection = true;
+                origin = (t, t);
+                Refresh();
+                return true;
+            }
+            selected = hit;
+            origin = (hit.Start, hit.End);
+            newSection = false;
+            if (NearStart(hit) && (!NearEnd(hit) || Math.Abs(hit.Start - t) <= Math.Abs(hit.End - t))) mode = 2;
+            else if (NearEnd(hit)) mode = 3;
+            else mode = 1;
             Refresh();
             return true;
         };
         layer.Dragged = t =>
         {
             if (selected == null) return;
-            var delta = t - startTime;
+            var delta = t - pressTime;
             switch (mode)
             {
-                case 0:
+                case 1:
                     var length = origin.End - origin.Start;
-                    selected.Start = Math.Clamp(origin.Start + delta, 0, media.Duration - length);
+                    selected.Start = Math.Clamp(origin.Start + delta, 0, Math.Max(0, media.Duration - length));
                     selected.End = selected.Start + length;
                     break;
-                case 1: selected.Start = Math.Min(t, origin.End - 0.05); break;
-                case 2: selected.End = Math.Max(t, origin.Start + 0.05); break;
-                default: selected.Start = Math.Min(startTime, t); selected.End = Math.Max(startTime, t); break;
+                case 2:
+                    selected.Start = Math.Clamp(t, 0, Math.Max(0, origin.End - minLength));
+                    if (selected.End - selected.Start < minLength) selected.End = Math.Min(media.Duration, selected.Start + minLength);
+                    break;
+                case 3:
+                    selected.End = Math.Clamp(t, Math.Min(media.Duration, origin.Start + minLength), media.Duration);
+                    if (selected.End - selected.Start < minLength) selected.Start = Math.Max(0, selected.End - minLength);
+                    break;
+                case 4:
+                    selected.Start = Math.Min(pressTime, t);
+                    selected.End = Math.Max(pressTime, t);
+                    break;
             }
             Refresh();
         };
         layer.Released = () =>
         {
-            if (selected != null && selected.End - selected.Start < 0.05) { sections.Remove(selected); selected = null; }
-            Refresh();
-        };
-        addHere.Click += (_, _) =>
-        {
-            selected = new Section { Start = Math.Max(0, media.Current - 0.25), End = Math.Min(media.Duration, media.Current + 0.25) };
-            sections.Add(selected);
+            if (selected != null && newSection && selected.End - selected.Start < minLength)
+            {
+                // A click on empty space just moves the playhead; keep whatever bleep was selected before.
+                sections.Remove(selected);
+                selected = previous != null && sections.Contains(previous) ? previous : null;
+                media.Seek(pressTime);
+            }
+            newSection = false;
+            mode = 0;
             Refresh();
         };
         entire.Click += (_, _) =>
@@ -472,25 +588,33 @@ public static class BleepWindow
             sections.Add(selected);
             Refresh();
         };
+        remove.Click += (_, _) => RemoveSelected();
         reset.Click += (_, _) => { sections.Clear(); selected = null; Refresh(); };
         window.KeyDown += (_, e) =>
         {
-            if (e.Key is not (Key.Delete or Key.Back) || selected == null) return;
-            sections.Remove(selected);
-            selected = null;
-            Refresh();
-            e.Handled = true;
+            if (Keyboard.FocusedElement is TextBox) return;
+            if (e.Key is Key.Delete or Key.Back)
+            {
+                if (selected != null) { RemoveSelected(); e.Handled = true; }
+            }
+            else if (e.Key == Key.Space)
+            {
+                StopPreview();
+                media.Play();
+                e.Handled = true;
+            }
         };
         preview.Changed += () =>
         {
-            ((TextBlock)((StackPanel)original.Content).Children[^1]).Text = L10n.T(preview.Playing == "original" ? "Stop" : "Original");
             var content = (StackPanel)bleeped.Content;
-            ((TextBlock)content.Children[0]).Text = preview.Playing == "bleeped" ? "" : "";
-            ((TextBlock)content.Children[^1]).Text = L10n.T(preview.Playing == "bleeped" ? "Stop" : "With Bleeps");
+            var playing = preview.Playing == "bleeped";
+            ((TextBlock)content.Children[0]).Text = playing ? "\uE71A" : "\uE768";
+            ((TextBlock)content.Children[^1]).Text = L10n.T(playing ? "Stop" : "With Bleeps");
         };
         window.Closed += (_, _) => { previewTimer.Stop(); preview.Dispose(); };
         save.Click += (_, _) =>
         {
+            if (sections.Count == 0) return;
             var ranges = sections.Select(s => (s.Start, s.End)).OrderBy(r => r.Start).ToList();
             window.Close();
             Runner.Run(name, [media.File], async (f, c) => [await MediaTools.Bleep(f[0], ranges, c)]);

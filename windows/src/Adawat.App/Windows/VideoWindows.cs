@@ -222,46 +222,6 @@ public static class SpeedWindow
     }
 }
 
-/// <summary>Rotate Video: choose the direction, applied to the rotation the file already has, without re-encoding.</summary>
-public static class RotateVideoWindow
-{
-    public static Window? Make(IReadOnlyList<string> files) => MediaUI.Open(files, media => Build(media, files));
-
-    private static ToolWindow Build(MediaSession media, IReadOnlyList<string> files)
-    {
-        var direction = RotateDirection.Right;
-        var window = new ToolWindow("Rotate Video", 520);
-        var stack = new StackPanel();
-        stack.Children.Add(MediaUI.Stage(media, 280));
-        stack.Children.Add(MediaUI.Transport(media, frames: false).Pad(0, 6));
-        var caption = UI.Caption("");
-        void Update()
-        {
-            var current = ((media.Info.Rotation % 360) + 360) % 360;
-            var delta = direction switch { RotateDirection.Right => -90, RotateDirection.Left => 90, _ => 180 };
-            var target = ((current + delta) % 360 + 360) % 360;
-            if (target > 180) target -= 360;
-            string Describe(int deg) => deg == 0 ? L10n.T("upright")
-                : Math.Abs(deg) == 180 ? L10n.T("upside down")
-                : deg < 0 ? L10n.T($"{Math.Abs(deg)}° clockwise") : L10n.T($"{deg}° counter-clockwise");
-            caption.Text = L10n.T($"Current orientation: {Describe(current)}. After rotating: {Describe(target)}. The picture is not re-encoded, so nothing is lost.");
-        }
-        stack.Children.Add(UI.Row("Direction", UI.Segmented([(RotateDirection.Right, "90° right"), (RotateDirection.Left, "90° left"), (RotateDirection.Half, "180°")], direction, v => { direction = v; Update(); }), 38).Pad(0, 8));
-        stack.Children.Add(caption.Pad(0, 6));
-        window.Body = stack;
-        var apply = UI.Button("Rotate", () =>
-        {
-            var chosen = direction;
-            window.Close();
-            Runner.Run("Rotate Video", files, (f, c) => MediaOps.Rotate(f, chosen, c));
-        }, primary: true);
-        apply.IsDefault = true;
-        window.Trailing(apply);
-        Update();
-        return window;
-    }
-}
-
 /// <summary>Crop Video: the crop frame over a still that follows the scrubber, a ratio and exact pixel sizes.</summary>
 public static class CropVideoWindow
 {

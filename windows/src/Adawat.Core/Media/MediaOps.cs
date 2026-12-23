@@ -187,12 +187,19 @@ public static class MediaOps
     /// <summary>Turns the video by <paramref name="direction"/> by changing its display rotation, without re-encoding.
     /// The turn is applied to the rotation the file already has.</summary>
     public static Task<IReadOnlyList<string>> Rotate(IReadOnlyList<string> files, OperationContext context) =>
-        Rotate(files, RotateDirection.Right, context);
+        Rotate(files, new RotateOptions(), context);
 
-    public static async Task<IReadOnlyList<string>> Rotate(IReadOnlyList<string> files, RotateDirection direction, OperationContext context)
+    public static Task<IReadOnlyList<string>> Rotate(IReadOnlyList<string> files, RotateDirection direction, OperationContext context) =>
+        Rotate(files, new RotateOptions(direction switch { RotateDirection.Right => 90, RotateDirection.Left => -90, _ => 180 }), context);
+
+    /// <summary>Turns and/or flips the video. A 90° turn without flips only rewrites the display rotation; free angles
+    /// and flips re-encode the video while copying the audio untouched.</summary>
+    public static async Task<IReadOnlyList<string>> Rotate(IReadOnlyList<string> files, RotateOptions options, OperationContext context)
     {
+        if (!options.HasChanges) throw new AdawatException("Choose an angle or flip first.");
         var outputs = new List<string>();
-        var delta = direction switch { RotateDirection.Right => -90, RotateDirection.Left => 90, _ => 180 };
+        var angle = options.NormalizedAngle;
+        var lossless = options.IsQuarterTurn && !options.Flips;
         try
         {
             for (var index = 0; index < files.Count; index++)
@@ -201,13 +208,40 @@ public static class MediaOps
                 var file = files[index];
                 var info = await MediaProbe.Info(file, context.Cancellation);
                 if (!info.HasVideo) throw new AdawatException($"{Path.GetFileName(file)} has no video track");
-                var output = Output.PathFor(file, FileKinds.Ext(file), "rotated");
-                // The display matrix is replaced, not added to; work out the absolute angle we want.
-                var target = ((info.Rotation + delta) % 360 + 360) % 360;
-                if (target > 180) target -= 360;
-                await Encode(file, output, ["-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0", "-c", "copy"], info, null,
-                             ["-display_rotation:v:0", target.ToString(CultureInfo.InvariantCulture)], context);
-                outputs.Add(output);
+                if (lossless)
+                {
+                    var output = Output.PathFor(file, FileKinds.Ext(file), "rotated");
+                    // The display matrix is replaced, not added to; work out the absolute angle we want.
+                    var delta = -(int)Math.Round(angle);
+                    var target = ((info.Rotation + delta) % 360 + 360) % 360;
+                    if (target > 180) target -= 360;
+                    await Encode(file, output, ["-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0", "-c", "copy"], info,
+                                 context.ProgressFor(index, files.Count), ["-display_rotation:v:0", target.ToString(CultureInfo.InvariantCulture)], context);
+                    outputs.Add(output);
+                    continue;
+                }
+                // FFmpeg rotates metadata-tagged input upright by itself, so the filters work on the picture as shown.
+                var ext = FileKinds.Ext(file) is "mov" or "mp4" or "m4v" or "mkv" ? FileKinds.Ext(file) : "mp4";
+                var transformed = Output.PathFor(file, ext, "rotated");
+                var filters = new List<string>();
+                if (options.FlipHorizontal) filters.Add("hflip");
+                if (options.FlipVertical) filters.Add("vflip");
+                if (angle > 0.0001)
+                {
+                    var radians = (angle * Math.PI / 180).ToString("0.########", CultureInfo.InvariantCulture);
+                    filters.Add($"rotate={radians}:ow=rotw({radians}):oh=roth({radians}):c=black");
+                }
+                // Keep the frame size even for the encoder after an arbitrary angle.
+                filters.Add("scale=trunc(iw/2)*2:trunc(ih/2)*2");
+                var args = new List<string>
+                {
+                    "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0", "-vf", string.Join(",", filters),
+                };
+                args.AddRange(info.IsHighDepth ? FFmpeg.Hevc10 : FFmpeg.H264);
+                args.AddRange(["-c:a", "copy"]);
+                if (ext is "mp4" or "mov" or "m4v") args.AddRange(["-movflags", "+faststart"]);
+                await Encode(file, transformed, args, info, context.ProgressFor(index, files.Count), context: context);
+                outputs.Add(transformed);
             }
             return outputs;
         }

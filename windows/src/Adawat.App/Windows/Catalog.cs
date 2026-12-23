@@ -18,6 +18,7 @@ public static class Catalog
         ToolWindows.Register("frame", FrameWindow.Make);
         ToolWindows.Register("crop", CropWindow.Make);
         ToolWindows.Register("redact", RedactWindow.Make);
+        ToolWindows.Register("rotate-image", RotateImageWindow.Make);
         ToolWindows.Register("collage", CollageWindow.Make);
 
         // PDF

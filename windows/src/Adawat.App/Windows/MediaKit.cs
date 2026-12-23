@@ -249,6 +249,8 @@ public class Timeline : FrameworkElement
     public float[]? Levels { get; set; }
     public Brush WaveBrush { get; set; } = Theme.AccentTint(0xD9);
     public bool ShowPlayhead { get; set; } = true;
+    /// <summary>False for a plain overlay lane that hides the video thumbnails or waveform beneath it.</summary>
+    public bool ShowMedia { get; set; } = true;
     private bool _dragging;
 
     public Timeline(MediaSession media, double height)
@@ -272,7 +274,7 @@ public class Timeline : FrameworkElement
         var clip = new RectangleGeometry(new Rect(0, 0, w, h), Theme.SmallRadiusValue, Theme.SmallRadiusValue);
         dc.PushClip(clip);
         var levels = Levels ?? Media.Waveform;
-        if (Media.Thumbnails.Count > 0)
+        if (ShowMedia && Media.Thumbnails.Count > 0)
         {
             dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(0xCC, 0, 0, 0)), null, new Rect(0, 0, w, h));
             var slot = w / 10;
@@ -287,7 +289,7 @@ public class Timeline : FrameworkElement
                 dc.Pop();
             }
         }
-        else if (levels.Length > 0)
+        else if (ShowMedia && levels.Length > 0)
         {
             dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(0x14, Theme.AccentColor.R, Theme.AccentColor.G, Theme.AccentColor.B)), null, new Rect(0, 0, w, h));
             DrawWave(dc, levels, new Rect(0, 0, w, h), WaveBrush);
