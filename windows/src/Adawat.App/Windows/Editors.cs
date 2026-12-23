@@ -237,7 +237,12 @@ public sealed class BoxEditor : PictureStage
     public List<Box> Boxes { get; } = [];
     public Box? Selected { get; private set; }
     public Brush Fill { get; set; } = new SolidColorBrush(Color.FromArgb(0xCC, 0, 0, 0));
+    /// <summary>Fills a box individually when set; otherwise <see cref="Fill"/> applies to all.</summary>
+    public Func<Box, Brush>? FillFor { get; set; }
+    /// <summary>Creates the tag of each newly drawn box, so every box can carry its own style or range.</summary>
+    public Func<object?>? NewTag { get; set; }
     public event Action? Changed;
+    public event Action? LiveChanged;
     public event Action? SelectionChanged;
     /// <summary>Which boxes to draw right now (video redaction shows only those active at the playhead).</summary>
     public Func<Box, bool> Visible { get; set; } = _ => true;
@@ -276,7 +281,7 @@ public sealed class BoxEditor : PictureStage
 
     public void Add(Rect rect, object? tag = null)
     {
-        var box = new Box { Rect = rect, Tag = tag };
+        var box = new Box { Rect = rect, Tag = tag ?? NewTag?.Invoke() };
         Boxes.Add(box);
         Select(box);
         Changed?.Invoke();
@@ -305,7 +310,7 @@ public sealed class BoxEditor : PictureStage
         }
         else
         {
-            var box = new Box { Rect = new Rect(p, p) };
+            var box = new Box { Rect = new Rect(p, p), Tag = NewTag?.Invoke() };
             Boxes.Add(box);
             Select(box);
             _mode = Mode.Draw;
@@ -329,6 +334,7 @@ public sealed class BoxEditor : PictureStage
             case Mode.Resize: Selected.Rect = new Rect(_start.TopLeft, new Point(Math.Max(_start.X + 0.01, p.X), Math.Max(_start.Y + 0.01, p.Y))); break;
         }
         Draw();
+        LiveChanged?.Invoke();
     }
 
     protected override void OnLayout() => Draw();
@@ -341,7 +347,7 @@ public sealed class BoxEditor : PictureStage
             var a = ToShown(box.Rect.Left, box.Rect.Top);
             var shape = new Rectangle
             {
-                Width = Math.Max(1, box.Rect.Width * Shown.Width), Height = Math.Max(1, box.Rect.Height * Shown.Height), Fill = Fill,
+                Width = Math.Max(1, box.Rect.Width * Shown.Width), Height = Math.Max(1, box.Rect.Height * Shown.Height), Fill = FillFor?.Invoke(box) ?? Fill,
                 Stroke = box == Selected ? Theme.Accent : Brushes.White, StrokeThickness = box == Selected ? 2 : 1, IsHitTestVisible = false,
             };
             Canvas.SetLeft(shape, a.X);

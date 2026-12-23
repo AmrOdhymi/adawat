@@ -1,5 +1,6 @@
 using System.Formats.Tar;
 using System.IO.Compression;
+using System.Text;
 using Adawat.Core.Media;
 using SharpCompress.Archives;
 using SharpCompress.Common;
@@ -7,14 +8,14 @@ using SharpCompress.Readers;
 
 namespace Adawat.Core;
 
-/// <summary>Packing into ZIP, TAR, TGZ and GZ, converting between them, and extracting nearly anything (RAR and 7-Zip included).</summary>
+/// <summary>Packing into ZIP, 7Z, TAR, TGZ, GZ and ISO, converting between them, and extracting nearly anything (RAR and 7-Zip included).</summary>
 public static class ArchiveOps
 {
     public static string Title(string format) => format.ToUpperInvariant();
 
     public static string? FormatOf(string path) => FileKinds.Ext(path) switch
     {
-        "zip" => "zip", "tar" => "tar", "tgz" => "tgz", "gz" => "gz", _ => null,
+        "zip" => "zip", "7z" => "7z", "tar" => "tar", "tgz" => "tgz", "gz" => "gz", "iso" => "iso", _ => null,
     };
 
     public static async Task<IReadOnlyList<string>> Pack(IReadOnlyList<string> files, string format, OperationContext context)
@@ -26,7 +27,7 @@ public static class ArchiveOps
                                     : Output.Named($"{name}.{(format == "tgz" ? "tar.gz" : format)}", files[0]);
         try
         {
-            await Task.Run(() =>
+            await Task.Run(async () =>
             {
                 switch (format)
                 {
@@ -39,6 +40,12 @@ public static class ArchiveOps
                                 context.Progress((double)index / Math.Max(1, files.Count));
                                 AddToZip(zip, files[index], Path.GetFileName(files[index].TrimEnd('\\', '/')), context);
                             }
+                        break;
+                    case "7z":
+                        await Write7z(files, output, context).ConfigureAwait(false);
+                        break;
+                    case "iso":
+                        Iso9660.Create(files, output, context);
                         break;
                     case "tar":
                         using (var stream = File.Create(output)) WriteTar(stream, files, context);
@@ -85,6 +92,28 @@ public static class ArchiveOps
         }
         context.Report($"Packing {Path.GetFileName(path)}");
         zip.CreateEntryFromFile(path, entryName, CompressionLevel.Optimal);
+    }
+
+    private static async Task Write7z(IReadOnlyList<string> items, string output, OperationContext context)
+    {
+        context.Cancellation.ThrowIfCancellationRequested();
+        var tool = ProcessRunner.Find("7zr")
+            ?? throw new AdawatException("7-Zip support (7zr) is missing. Reinstall Adawat or install 7-Zip.");
+        using var temp = Output.Temp();
+        var listFile = temp.File("files.txt");
+        var paths = items.Select(Path.GetFullPath).ToArray();
+        await File.WriteAllLinesAsync(listFile, paths, new UTF8Encoding(false), context.Cancellation).ConfigureAwait(false);
+        context.Report($"Packing {items.Count} item{(items.Count == 1 ? "" : "s")} with 7-Zip");
+        var result = await ProcessRunner.Run(tool,
+            ["a", "-t7z", "-y", "-scsUTF-8", "-bsp0", "-bso0", output, "@" + listFile],
+            cancellation: context.Cancellation).ConfigureAwait(false);
+        if (result.ExitCode != 0)
+        {
+            MediaOps.TryDelete(output);
+            var detail = string.Join(" ", new[] { result.Error, result.Output }.Select(text => text.Trim()).Where(text => text.Length > 0));
+            throw new AdawatException(detail.Length > 0 ? $"7-Zip could not create the archive: {detail}" : "7-Zip could not create the archive.");
+        }
+        context.Progress(1);
     }
 
     private static void WriteTar(System.IO.Stream stream, IReadOnlyList<string> files, OperationContext context)
@@ -206,6 +235,11 @@ public static class ArchiveOps
                 if (!Directory.EnumerateFileSystemEntries(folder).Any()) throw new AdawatException("The source archive is empty.");
                 return;
             }
+            if (ext == "iso")
+            {
+                Iso9660.Extract(file, folder, context);
+                return;
+            }
             try
             {
                 using var archive = ArchiveFactory.Open(file, null);
@@ -265,13 +299,19 @@ public static class ArchiveOps
                 var output = Output.PathFor(file, format == "tgz" ? "tar.gz" : format);
                 try
                 {
-                    await Task.Run(() =>
+                    await Task.Run(async () =>
                     {
                         switch (format)
                         {
                             case "zip":
                                 using (var zip = ZipFile.Open(output, ZipArchiveMode.Create))
                                     foreach (var item in items) AddToZip(zip, item, Path.GetFileName(item), context);
+                                break;
+                            case "7z":
+                                await Write7z(items, output, context).ConfigureAwait(false);
+                                break;
+                            case "iso":
+                                Iso9660.Create(items, output, context);
                                 break;
                             case "tar":
                                 using (var stream = File.Create(output)) WriteTar(stream, items, context);

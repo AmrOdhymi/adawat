@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Adawat.Core;
+using Adawat.Core.Images;
 using Adawat.Core.Media;
 
 namespace Adawat.App.Windows;
@@ -544,23 +545,28 @@ public static class FramesWindow
     private sealed class FrameEntry { public double Time; public BitmapSource? Image; }
 }
 
-/// <summary>Redact Video: rectangles drawn on the video, each covering its own stretch of time, filled or blurred.</summary>
+/// <summary>Redact Video: rectangles drawn on the video, each covering its own stretch of time and styled on its own.</summary>
 public static class RedactVideoWindow
 {
     public static Window? Make(IReadOnlyList<string> files) => MediaUI.Open(files, Build);
 
-    private sealed class Range { public double Start, End; }
+    private sealed class Range
+    {
+        public double Start, End;
+        public RedactStyle Style = new();
+    }
 
     private static ToolWindow Build(MediaSession media)
     {
         var first = Task.Run(() => media.Frame(0, 720)).GetAwaiter().GetResult()
                     ?? throw new AdawatException($"Couldn't read a frame from {Path.GetFileName(media.File)}");
-        var blur = false;
-        var blurStrength = 0.5;
-        var color = Colors.Black;
+        var defaultStyle = new RedactStyle();
         var window = new ToolWindow("Redact Video", 660);
-        var editor = new BoxEditor(290) { Source = first };
-        Range RangeOf(BoxEditor.Box box) => (Range)(box.Tag ??= new Range { Start = 0, End = media.Duration });
+        var editor = new BoxEditor(250) { Source = first };
+        Range NewRange() => new() { Start = 0, End = media.Duration, Style = defaultStyle.Copy() };
+        Range RangeOf(BoxEditor.Box box) => box.Tag as Range ?? (Range)(box.Tag = NewRange());
+        RedactStyle StyleOf(BoxEditor.Box box) => RangeOf(box).Style;
+        editor.NewTag = () => NewRange();
         editor.Visible = box => { var r = RangeOf(box); return r.Start <= media.Current + 0.001 && media.Current <= r.End + 0.001; };
         if (media.Player != null)
         {
@@ -568,33 +574,179 @@ public static class RedactVideoWindow
             var player = media.Player;
             editor.SetUnderlay(player, hidePicture: false);
         }
-        var pending = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        var closed = false;
+        var pending = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
+        var streamRestart = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
         var frameVersion = 0;
-        pending.Tick += async (_, _) =>
+        var frameBusy = false;
+        var frameDirty = false;
+        var playing = false;
+        var lastTime = media.Current;
+        RedactPreviewStream? stream = null;
+        List<VideoRedaction> Areas() => editor.Boxes.Select(b =>
+        {
+            var r = RangeOf(b);
+            return new VideoRedaction(b.Rect.X, b.Rect.Y, b.Rect.Width, b.Rect.Height, r.Start, r.End)
+            {
+                Blur = r.Style.Blur,
+                Color = r.Style.Color,
+                BlurStrength = r.Style.Strength,
+            };
+        }).ToList();
+        void StopStream()
+        {
+            var old = stream;
+            stream = null;
+            old?.Dispose();
+        }
+        void StartStream()
+        {
+            StopStream();
+            if (closed || !media.IsPlaying) return;
+            var at = media.Current;
+            var created = RedactPreviewStream.Create(media.File, at, Areas(), defaultStyle.Blur, defaultStyle.Color, defaultStyle.Strength, first.PixelWidth, first.PixelHeight);
+            if (created == null)
+            {
+                // Without a live stream, fall back to the player with the per-box overlay fill.
+                editor.ShowPicture(false);
+                Paint();
+                editor.Draw();
+                return;
+            }
+            stream = created;
+            editor.ShowPicture(true);
+            created.FrameReady += bytes =>
+            {
+                BitmapSource frame;
+                try
+                {
+                    frame = BitmapSource.Create(created.Width, created.Height, 96, 96, PixelFormats.Bgra32, null, bytes, created.Width * 4);
+                    frame.Freeze();
+                }
+                catch (Exception) { return; }
+                window.Dispatcher.BeginInvoke(() =>
+                {
+                    if (closed || !media.IsPlaying || !ReferenceEquals(stream, created)) return;
+                    editor.Source = frame;
+                });
+            };
+            created.Start();
+            Paint();
+        }
+        void QueueStreamRestart()
+        {
+            if (closed || !media.IsPlaying || streamRestart.IsEnabled) return;
+            streamRestart.Start();
+        }
+        streamRestart.Tick += (_, _) =>
+        {
+            streamRestart.Stop();
+            if (closed || !media.IsPlaying) return;
+            StartStream();
+            editor.Draw();
+        };
+        void ScheduleFrame()
+        {
+            if (closed) return;
+            frameVersion++;
+            frameDirty = true;
+            if (media.IsPlaying)
+            {
+                QueueStreamRestart();
+                return;
+            }
+            if (!frameBusy && !pending.IsEnabled) pending.Start();
+        }
+        async void TickFrame()
         {
             pending.Stop();
-            if (media.IsPlaying) return;
+            if (closed || media.IsPlaying || frameBusy) return;
+            frameDirty = false;
+            frameBusy = true;
             var version = ++frameVersion;
             var at = media.Current;
-            if (await media.Frame(at, 720) is { } frame && version == frameVersion && !media.IsPlaying) editor.Source = frame;
-        };
+            var areas = Areas();
+            try
+            {
+                var bytes = await MediaTools.RedactPreview(media.File, at, areas, defaultStyle.Blur, defaultStyle.Color, defaultStyle.Strength, 720);
+                if (!closed && !media.IsPlaying && version == frameVersion && Pictures.FromBytes(bytes) is { } frame) editor.Source = frame;
+            }
+            catch (Exception e)
+            {
+                Log.Write($"Redact preview failed: {e.Message}");
+            }
+            finally
+            {
+                frameBusy = false;
+                if (frameDirty && !closed && !media.IsPlaying) pending.Start();
+            }
+        }
+        pending.Tick += (_, _) => TickFrame();
         Action rows_ = () => { };
-        void Paint() => editor.Fill = blur ? new SolidColorBrush(Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF)) : new SolidColorBrush(color);
+        void Paint()
+        {
+            // Filtered frames carry the real blur or solid fill; the overlay is only a fallback when no stream runs.
+            editor.FillFor = box =>
+            {
+                if (!media.IsPlaying || stream != null) return Brushes.Transparent;
+                var style = StyleOf(box);
+                return style.Blur
+                    ? new SolidColorBrush(Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF))
+                    : new SolidColorBrush(RedactStyle.ToColor(style.Color));
+            };
+        }
         Paint();
         var stack = new StackPanel();
         stack.Children.Add(editor);
-        var colorWell = ColorWell.Make(color, c => { color = c; Paint(); editor.Draw(); });
-        var colorRow = UI.Row("Color", colorWell, 34);
-        var blurRow = UI.Row("Blur strength", UI.Slider(0, 100, 50, v => blurStrength = v / 100, v => L10n.T($"{Math.Round(v)}%")), 34);
-        blurRow.Visibility = Visibility.Collapsed;
-        stack.Children.Add(UI.Row("Style", UI.Segmented([(false, "Solid"), (true, "Blur")], false, v =>
+        var syncingStyle = false;
+        var bars = new List<RangeBar>();
+        var colorWell = ColorWell.Make(RedactStyle.ToColor(defaultStyle.Color), c =>
         {
-            blur = v;
-            colorRow.Visibility = v ? Visibility.Collapsed : Visibility.Visible;
-            blurRow.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
+            defaultStyle.Color = MediaUI.Rgb(c);
+            if (editor.Selected is { } box) StyleOf(box).Color = defaultStyle.Color;
             Paint();
             editor.Draw();
-        }), 38).Pad(0, 8));
+            ScheduleFrame();
+        }, out var showColor);
+        var colorRow = UI.Row("Color", colorWell, 34);
+        var strengthControl = UI.Slider(0, 100, defaultStyle.Strength * 100, v =>
+        {
+            if (syncingStyle) return;
+            defaultStyle.Strength = v / 100;
+            if (editor.Selected is { } box) StyleOf(box).Strength = v / 100;
+            ScheduleFrame();
+        }, v => L10n.T($"{Math.Round(v)}%"));
+        var strengthSlider = (Slider)strengthControl.Children[0];
+        var blurRow = UI.Row("Blur strength", strengthControl, 34);
+        var (stylePicker, selectStyle) = UI.SegmentedSelector([(false, "Solid"), (true, "Blur")], defaultStyle.Blur, v =>
+        {
+            defaultStyle.Blur = v;
+            if (editor.Selected is { } box) StyleOf(box).Blur = v;
+            colorRow.Visibility = v ? Visibility.Collapsed : Visibility.Visible;
+            blurRow.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var bar in bars) bar.Refresh();
+            Paint();
+            editor.Draw();
+            ScheduleFrame();
+        });
+        void SyncStyle()
+        {
+            var style = editor.Selected is { } box ? StyleOf(box) : defaultStyle;
+            syncingStyle = true;
+            try
+            {
+                selectStyle(style.Blur);
+                strengthSlider.Value = Math.Round(style.Strength * 100);
+                showColor(RedactStyle.ToColor(style.Color));
+            }
+            finally
+            {
+                syncingStyle = false;
+            }
+            colorRow.Visibility = style.Blur ? Visibility.Collapsed : Visibility.Visible;
+            blurRow.Visibility = style.Blur ? Visibility.Visible : Visibility.Collapsed;
+        }
+        stack.Children.Add(UI.Row("Style", stylePicker, 38).Pad(0, 8));
         stack.Children.Add(colorRow);
         stack.Children.Add(blurRow);
         stack.Children.Add(UI.Divider());
@@ -602,7 +754,7 @@ public static class RedactVideoWindow
         var title = UI.Text("Redactions", 12, FontWeights.SemiBold);
         DockPanel.SetDock(title, Dock.Left);
         header.Children.Add(title);
-        var trash = UI.IconButton("", editor.DeleteSelected, "Delete Redaction", 28);
+        var trash = UI.IconButton("\uE74D", editor.DeleteSelected, "Delete Redaction", 28);
         var whole = UI.Button("Cover Entire Video", () =>
         {
             if (editor.Selected is not { } box) return;
@@ -610,6 +762,7 @@ public static class RedactVideoWindow
             r.Start = 0;
             r.End = media.Duration;
             rows_();
+            ScheduleFrame();
         });
         whole.ToolTip = L10n.T("Extends the selected box from the start to the end of the video.");
         whole.Margin = new Thickness(0, 0, 6, 0);
@@ -620,21 +773,30 @@ public static class RedactVideoWindow
         stack.Children.Add(header);
         var empty = UI.Caption("Draw rectangles on the video to cover areas. Each one gets its own time range here.");
         stack.Children.Add(empty.Pad(0, 6));
-        var rows = new StackPanel { Margin = new Thickness(0, 6, 0, 6) };
-        stack.Children.Add(rows);
+        var rows = new StackPanel();
+        var rowsScroll = new ScrollViewer
+        {
+            Content = rows,
+            MaxHeight = Math.Clamp(SystemParameters.WorkArea.Height - 690, 38, 114),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Margin = new Thickness(0, 6, 0, 6),
+            Padding = new Thickness(0, 0, 8, 0),
+        };
+        stack.Children.Add(rowsScroll);
         stack.Children.Add(new Timeline(media, 36));
         stack.Children.Add(MediaUI.Transport(media));
         var save = UI.Button("Save Redacted Copy", () =>
         {
-            var redactions = editor.Boxes.Select(b => { var r = RangeOf(b); return new VideoRedaction(b.Rect.X, b.Rect.Y, b.Rect.Width, b.Rect.Height, r.Start, r.End); }).ToList();
-            var (useBlur, rgb, strength) = (blur, MediaUI.Rgb(color), blurStrength);
+            var redactions = Areas();
             window.Close();
-            Runner.Run("Redact Video", [media.File], async (f, c) => [await MediaTools.Redact(f[0], redactions, useBlur, rgb, strength, c)]);
+            Runner.Run("Redact Video", [media.File], async (f, c) => [await MediaTools.Redact(f[0], redactions, defaultStyle.Blur, defaultStyle.Color, defaultStyle.Strength, c)]);
         }, primary: true);
 
         void Rows()
         {
             rows.Children.Clear();
+            bars.Clear();
             for (var i = 0; i < editor.Boxes.Count; i++)
             {
                 var box = editor.Boxes[i];
@@ -645,7 +807,9 @@ public static class RedactVideoWindow
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.Children.Add(UI.Text(L10n.T($"{i + 1}"), 11, color: Theme.Muted));
-                var bar = new RangeBar(media, range, L10n.T($"Box {i + 1}"), box == editor.Selected, () => { editor.Select(box); media.Seek(range.Start); });
+                var bar = new RangeBar(media, range, () => L10n.T($"Box {i + 1} · {(StyleOf(box).Blur ? "Blur" : "Solid")}"),
+                    () => box == editor.Selected, () => editor.Select(box), () => media.Seek(range.Start));
+                bars.Add(bar);
                 Grid.SetColumn(bar, 1);
                 row.Children.Add(bar);
                 TextBox? startField = null, endField = null;
@@ -693,50 +857,93 @@ public static class RedactVideoWindow
             whole.IsEnabled = trash.IsEnabled = editor.Selected != null;
             save.IsEnabled = editor.Boxes.Count > 0;
             editor.Draw();
+            if (editor.Selected is { } selected && editor.Boxes.Count > 0 && ReferenceEquals(selected, editor.Boxes[^1])) rowsScroll.ScrollToEnd();
         }
         rows_ = Rows;
-        editor.Changed += Rows;
-        editor.SelectionChanged += () => { whole.IsEnabled = trash.IsEnabled = editor.Selected != null; };
+        editor.Changed += () => { Rows(); ScheduleFrame(); };
+        editor.LiveChanged += ScheduleFrame;
+        editor.SelectionChanged += () =>
+        {
+            whole.IsEnabled = trash.IsEnabled = editor.Selected != null;
+            foreach (var bar in bars) bar.Refresh();
+            SyncStyle();
+        };
         media.Changed += () =>
         {
+            var now = media.Current;
             if (media.IsPlaying)
             {
-                editor.ShowPicture(false);
                 pending.Stop();
+                frameVersion++;
+                frameDirty = false;
+                if (!playing)
+                {
+                    playing = true;
+                    lastTime = now;
+                    StartStream();
+                }
+                else if (now < lastTime - 0.05 || now > lastTime + 0.5)
+                {
+                    // The playhead jumped while playing (seek, range edit): rebuild the filtered stream there.
+                    QueueStreamRestart();
+                }
+                lastTime = now;
             }
             else
             {
+                if (playing)
+                {
+                    playing = false;
+                    StopStream();
+                }
                 editor.ShowPicture(true);
                 pending.Stop();
-                pending.Start();
+                frameVersion++;
+                frameDirty = true;
+                if (!frameBusy) pending.Start();
+                Paint();
             }
             editor.Draw();
+        };
+        window.Closed += (_, _) =>
+        {
+            closed = true;
+            playing = false;
+            frameVersion++;
+            frameDirty = false;
+            pending.Stop();
+            streamRestart.Stop();
+            StopStream();
         };
         window.Body = stack;
         save.IsDefault = true;
         window.Trailing(save);
+        SyncStyle();
         Rows();
         return window;
     }
 
-    /// <summary>One redaction's time range: the bar seeks and selects; its two white edges drag.</summary>
+    /// <summary>One redaction's time range: the bar selects and seeks; its two white edges drag.</summary>
     private sealed class RangeBar : FrameworkElement
     {
         private readonly MediaSession _media;
         private readonly Range _range;
-        private readonly string _label;
-        private readonly bool _selected;
-        private readonly Action _pick;
+        private readonly Func<string> _label;
+        private readonly Func<bool> _selected;
+        private readonly Action _select;
+        private readonly Action _seek;
         public Action? RangeChanged { get; set; }
         private int _edge;
 
-        public RangeBar(MediaSession media, Range range, string label, bool selected, Action pick)
+        public RangeBar(MediaSession media, Range range, Func<string> label, Func<bool> selected, Action select, Action seek)
         {
-            (_media, _range, _label, _selected, _pick) = (media, range, label, selected, pick);
+            (_media, _range, _label, _selected, _select, _seek) = (media, range, label, selected, select, seek);
             FlowDirection = FlowDirection.LeftToRight;
             Cursor = Cursors.Hand;
             media.Changed += InvalidateVisual;
         }
+
+        public void Refresh() => InvalidateVisual();
 
         private double X(double t) => t / Math.Max(0.001, _media.Duration) * ActualWidth;
 
@@ -747,9 +954,9 @@ public static class RedactVideoWindow
             var x1 = X(_range.Start);
             var x2 = X(_range.End);
             var bar = new Rect(x1, 0, Math.Max(12, x2 - x1), h);
-            var fill = Color.FromArgb((byte)(_selected ? 0xBF : 0x73), Theme.AccentColor.R, Theme.AccentColor.G, Theme.AccentColor.B);
+            var fill = Color.FromArgb((byte)(_selected() ? 0xBF : 0x73), Theme.AccentColor.R, Theme.AccentColor.G, Theme.AccentColor.B);
             dc.DrawRoundedRectangle(new SolidColorBrush(fill), null, bar, Theme.SmallRadiusValue, Theme.SmallRadiusValue);
-            var text = new FormattedText(_label, CultureInfo.CurrentUICulture, Theme.Direction, new Typeface(Theme.Font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 10, Theme.OnAccent, 1.0);
+            var text = new FormattedText(_label(), CultureInfo.CurrentUICulture, Theme.Direction, new Typeface(Theme.Font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 10, Theme.OnAccent, 1.0);
             if (text.Width < bar.Width - 16) dc.DrawText(text, new Point(bar.X + (bar.Width - text.Width) / 2 + (Theme.Direction == FlowDirection.RightToLeft ? text.Width : 0), (h - text.Height) / 2));
             dc.DrawRoundedRectangle(Theme.OnAccent, null, new Rect(x1, h / 2 - 8, 6, 16), 3, 3);
             dc.DrawRoundedRectangle(Theme.OnAccent, null, new Rect(Math.Max(x1 + 6, x2 - 6), h / 2 - 8, 6, 16), 3, 3);
@@ -759,9 +966,10 @@ public static class RedactVideoWindow
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
+            _select();
             var x = e.GetPosition(this).X;
             _edge = Math.Abs(x - X(_range.Start) - 3) < 9 ? 1 : Math.Abs(x - X(_range.End) + 3) < 9 ? 2 : 0;
-            if (_edge == 0) _pick();
+            if (_edge == 0) _seek();
             else CaptureMouse();
             e.Handled = true;
         }

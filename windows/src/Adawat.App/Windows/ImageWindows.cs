@@ -222,32 +222,143 @@ public static class CollageWindow
     }
 }
 
-/// <summary>Redact Photo: boxes drawn by hand, or found for faces and text, covered solid or blurred.</summary>
+/// <summary>Redact Photo: boxes drawn by hand, or found for faces and text, covered solid or blurred, with a live preview.</summary>
 public static class RedactWindow
 {
     public static Window Make(IReadOnlyList<string> files)
     {
         var file = files[0];
         var (preview, _, _) = Pictures.LoadPreview(file);
+        var original = Pictures.ToBitmap(preview);
         var window = new ToolWindow("Redact Photo", 640);
-        var editor = new BoxEditor(400) { Source = Pictures.ToBitmap(preview) };
-        var blur = false;
-        var blurStrength = 0.5;
-        var color = new Rgb(0, 0, 0);
+        var defaultStyle = new RedactStyle();
+        var editor = new BoxEditor(400) { Source = original, Fill = Brushes.Transparent, NewTag = () => defaultStyle.Copy() };
+        var closed = false;
+        var version = 0;
+        var rendering = false;
+        var dirty = false;
+        var pending = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+
+        RedactStyle StyleOf(BoxEditor.Box box)
+        {
+            if (box.Tag is RedactStyle style) return style;
+            style = defaultStyle.Copy();
+            box.Tag = style;
+            return style;
+        }
+
+        List<ImageRedaction.Box> CurrentBoxes() => editor.Boxes.Select(b =>
+        {
+            var style = StyleOf(b);
+            return new ImageRedaction.Box(b.Rect.X, b.Rect.Y, b.Rect.Width, b.Rect.Height, style.Blur, style.Color, style.Strength);
+        }).ToList();
+
+        async void Tick()
+        {
+            pending.Stop();
+            if (closed || rendering) return;
+            dirty = false;
+            var boxes = CurrentBoxes();
+            var current = ++version;
+            if (boxes.Count == 0)
+            {
+                editor.Source = original;
+                return;
+            }
+            rendering = true;
+            try
+            {
+                MagickImage working;
+                try { working = (MagickImage)preview.Clone(); }
+                catch (ObjectDisposedException) { return; }
+                try
+                {
+                    var bitmap = await Task.Run(() =>
+                    {
+                        ImageRedaction.Apply(working, boxes);
+                        return Pictures.ToBitmap(working);
+                    });
+                    if (!closed && current == version) editor.Source = bitmap;
+                }
+                finally
+                {
+                    working.Dispose();
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Write($"Redact preview failed: {e.Message}");
+            }
+            finally
+            {
+                rendering = false;
+                if (dirty && !closed) pending.Start();
+            }
+        }
+
+        void Schedule()
+        {
+            if (closed) return;
+            version++;
+            dirty = true;
+            if (!pending.IsEnabled && !rendering) pending.Start();
+        }
+
+        pending.Tick += (_, _) => Tick();
+        editor.Changed += Schedule;
+        editor.LiveChanged += Schedule;
+        window.Closed += (_, _) =>
+        {
+            closed = true;
+            version++;
+            dirty = false;
+            pending.Stop();
+            preview.Dispose();
+        };
+
         var stack = new StackPanel();
         stack.Children.Add(editor);
         var caption = UI.Caption("Draw rectangles over the areas to hide. Drag a box to move it, or its corners to resize.");
         stack.Children.Add(caption.Pad(0, 8));
-        var strengthRow = UI.Row("Blur strength", UI.Slider(0, 100, 50, v => blurStrength = v / 100, v => L10n.T($"{Math.Round(v)}%")), 34);
-        strengthRow.Visibility = Visibility.Collapsed;
-        stack.Children.Add(UI.Row("Style", UI.Segmented([(false, "Solid"), (true, "Blur")], false, v =>
+        var syncing = false;
+        var strengthControl = UI.Slider(0, 100, defaultStyle.Strength * 100, v =>
         {
-            blur = v;
+            if (syncing) return;
+            defaultStyle.Strength = v / 100;
+            if (editor.Selected is { } box) StyleOf(box).Strength = v / 100;
+            Schedule();
+        }, v => L10n.T($"{Math.Round(v)}%"));
+        var strengthSlider = (Slider)strengthControl.Children[0];
+        var strengthRow = UI.Row("Blur strength", strengthControl, 34);
+        var (stylePicker, selectStyle) = UI.SegmentedSelector([(false, "Solid"), (true, "Blur")], defaultStyle.Blur, v =>
+        {
+            defaultStyle.Blur = v;
+            if (editor.Selected is { } box) StyleOf(box).Blur = v;
             strengthRow.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
-            editor.Fill = v ? new SolidColorBrush(Color.FromArgb(0x99, 0x80, 0x80, 0x80)) : new SolidColorBrush(Color.FromArgb(0xEE, 0, 0, 0));
             caption.Text = L10n.T(v ? "Blur softens details. Use Solid for sensitive information." : "Draw rectangles over the areas to hide. Drag a box to move it, or its corners to resize.");
             editor.Draw();
-        })));
+            Schedule();
+        });
+        var hintDefault = "Draw rectangles over the areas to hide. Drag a box to move it, or its corners to resize.";
+        var hintBlur = "Blur softens details. Use Solid for sensitive information.";
+        void SyncStyle()
+        {
+            var style = editor.Selected is { } box ? StyleOf(box) : defaultStyle;
+            syncing = true;
+            try
+            {
+                selectStyle(style.Blur);
+                strengthSlider.Value = Math.Round(style.Strength * 100);
+                strengthRow.Visibility = style.Blur ? Visibility.Visible : Visibility.Collapsed;
+                caption.Text = L10n.T(style.Blur ? hintBlur : hintDefault);
+            }
+            finally
+            {
+                syncing = false;
+            }
+        }
+        editor.SelectionChanged += SyncStyle;
+        stack.Children.Add(UI.Row("Style", stylePicker));
         stack.Children.Add(strengthRow);
         async void Detect(bool faces)
         {
@@ -269,11 +380,12 @@ public static class RedactWindow
         window.Leading(UI.Button("Delete Redaction", editor.DeleteSelected));
         window.Trailing(UI.Button("Save Redacted Copy", () =>
         {
-            var boxes = editor.Boxes.Select(b => new ImageRedaction.Box(b.Rect.X, b.Rect.Y, b.Rect.Width, b.Rect.Height)).ToList();
+            var boxes = CurrentBoxes();
             if (boxes.Count == 0) { Hud.Shared.ShowMessage("Draw at least one redaction.", Hud.Style.Failure); return; }
             window.Close();
-            Runner.Run("Redact Photo", [file], async (f, c) => [await ImageRedaction.Save(f[0], boxes, blur, color, blurStrength, c)]);
+            Runner.Run("Redact Photo", [file], async (f, c) => [await ImageRedaction.Save(f[0], boxes, c)]);
         }, primary: true));
+        SyncStyle();
         return window;
     }
 }

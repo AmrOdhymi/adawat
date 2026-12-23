@@ -149,34 +149,45 @@ public sealed class PhotoAdjustments
 /// <summary>Covers areas of a photo with solid boxes or a heavy pixelated blur. Rects are shares (0…1) of the upright photo.</summary>
 public static class ImageRedaction
 {
-    public sealed record Box(double X, double Y, double W, double H);
+    /// <summary>One covered area. When the style fields are null the caller's defaults apply; each box can carry its own style.</summary>
+    public sealed record Box(double X, double Y, double W, double H, bool? Blur = null, Rgb? Color = null, double? BlurStrength = null);
 
+    /// <summary>Applies every box with its own style, falling back to the given defaults when a box has none.</summary>
     /// <param name="blurStrength">0 (light) to 1 (strong); 0.5 matches the original medium blur.</param>
     public static void Apply(MagickImage image, IEnumerable<Box> boxes, bool blur, Rgb color, double blurStrength = 0.5)
     {
-        var strength = Math.Clamp(blurStrength, 0, 1);
-        var divisor = Math.Max(2, (int)Math.Round(4 + strength * 24));
         foreach (var box in boxes)
+            ApplyBox(image, box, box.Blur ?? blur, box.Color ?? color, Math.Clamp(box.BlurStrength ?? blurStrength, 0, 1));
+    }
+
+    /// <summary>Applies every box using the style stored on the box itself (solid black, strength 0.5 when unset).</summary>
+    public static void Apply(MagickImage image, IEnumerable<Box> boxes) => Apply(image, boxes, false, new Rgb(0, 0, 0), 0.5);
+
+    private static void ApplyBox(MagickImage image, Box box, bool blur, Rgb color, double strength)
+    {
+        var divisor = Math.Max(2, (int)Math.Round(4 + strength * 24));
+        var geometry = new MagickGeometry((int)Math.Round(box.X * image.Width), (int)Math.Round(box.Y * image.Height),
+                                          (uint)Math.Max(1, Math.Round(box.W * image.Width)), (uint)Math.Max(1, Math.Round(box.H * image.Height)));
+        if (blur)
         {
-            var geometry = new MagickGeometry((int)Math.Round(box.X * image.Width), (int)Math.Round(box.Y * image.Height),
-                                              (uint)Math.Max(1, Math.Round(box.W * image.Width)), (uint)Math.Max(1, Math.Round(box.H * image.Height)));
-            if (blur)
-            {
-                using var part = (MagickImage)image.Clone();
-                part.Crop(geometry);
-                part.ResetPage();
-                // Pixelate first so blurred text cannot be sharpened back.
-                part.Scale((uint)Math.Max(2, (int)part.Width / divisor), (uint)Math.Max(2, (int)part.Height / divisor));
-                part.Scale(geometry.Width, geometry.Height);
-                part.Blur(0, Math.Max(0.5, Math.Min(geometry.Width, geometry.Height) / 12.0 * (0.2 + strength * 1.6)));
-                image.Composite(part, geometry.X, geometry.Y, CompositeOperator.Over);
-            }
-            else
-            {
-                new ImageMagick.Drawing.Drawables().FillColor(color.Magick).Rectangle(geometry.X, geometry.Y, geometry.X + geometry.Width, geometry.Y + geometry.Height).Draw(image);
-            }
+            using var part = (MagickImage)image.Clone();
+            part.Crop(geometry);
+            part.ResetPage();
+            // Pixelate first so blurred text cannot be sharpened back.
+            part.Scale((uint)Math.Max(2, (int)part.Width / divisor), (uint)Math.Max(2, (int)part.Height / divisor));
+            part.Scale(geometry.Width, geometry.Height);
+            part.Blur(0, Math.Max(0.5, Math.Min(geometry.Width, geometry.Height) / 12.0 * (0.2 + strength * 1.6)));
+            image.Composite(part, geometry.X, geometry.Y, CompositeOperator.Over);
+        }
+        else
+        {
+            new ImageMagick.Drawing.Drawables().FillColor(color.Magick).Rectangle(geometry.X, geometry.Y, geometry.X + geometry.Width, geometry.Y + geometry.Height).Draw(image);
         }
     }
+
+    /// <summary>Saves a redacted copy where each box carries its own style.</summary>
+    public static Task<string> Save(string file, IReadOnlyList<Box> boxes, OperationContext context) =>
+        Save(file, boxes, false, new Rgb(0, 0, 0), 0.5, context);
 
     public static async Task<string> Save(string file, IReadOnlyList<Box> boxes, bool blur, Rgb color, double blurStrength, OperationContext context)
     {

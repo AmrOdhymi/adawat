@@ -26,6 +26,15 @@ d4625601ed67b10d149ed6bb86d82d6ceb616d27ae2830fd6af3e952222d9e83  ffmpeg-n8.1.4-
 If you received Adawat as a binary and cannot reach these addresses, open an issue in this repository and the
 same sources will be provided.
 
+## 7-Zip Standalone Console (7zr) 26.06 — public domain
+
+`tools\7zr.exe` is the reduced standalone `7zr` console executable from [7-Zip](https://www.7-zip.org/) 26.06,
+built from the LZMA SDK, which is in the public domain. Copyright (C) 2026 Igor Pavlov; sources are
+https://www.7-zip.org/ and https://github.com/ip7z/7zip. The bundled binary is 600,064 bytes with SHA-256
+`E80DB2DAD715A6C5ADABE292D31ED54E11F4E9B99CA349827B50573B175891BC`. It is copied next to the app as
+`tools\7zr.exe`, its license/notice ships as `Licenses\7zr-LICENSE.txt`, and Adawat calls it as a separate process
+to write 7Z archives; Adawat does not link to it. No other 7-Zip binaries are bundled.
+
 ## ONNX Runtime 1.20.1 — MIT
 
 Adawat ships [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.20.1 to run the offline translation

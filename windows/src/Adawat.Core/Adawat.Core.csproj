@@ -39,5 +39,8 @@
     <!-- Bundled Arabic and English dictionaries copied beside the app. -->
     <None Include="..\..\lib\Dictionaries\ar\*" Link="Dictionaries\ar\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\lib\Dictionaries\en\*" Link="Dictionaries\en\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Bundled 7-Zip standalone console for writing 7Z archives; SharpCompress reads them. -->
+    <None Include="..\..\tools\7zr.exe" Link="tools\7zr.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="..\..\tools\7zr-LICENSE.txt" Link="Licenses\7zr-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

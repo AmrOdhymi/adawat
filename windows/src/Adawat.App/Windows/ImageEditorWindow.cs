@@ -29,7 +29,6 @@ public sealed class ImageEditorWindow
 {
     private const double StageHeight = 320;
     private const double OptionsHeight = 170;
-    private static readonly Rgb RedactInk = new(0, 0, 0);
 
     private readonly string _file;
     private int _width;
@@ -53,6 +52,8 @@ public sealed class ImageEditorWindow
     };
     private readonly DispatcherTimer _pending = new() { Interval = TimeSpan.FromMilliseconds(90) };
     private int _previewVersion;
+    private bool _previewDirty;
+    private bool _previewRendering;
     private bool _closed;
 
     private readonly PictureStage _adjustStage;
@@ -80,8 +81,11 @@ public sealed class ImageEditorWindow
     private readonly List<Border> _annotationTools = [];
     private readonly List<Border> _annotationDots = [];
 
-    private bool _redactBlur;
-    private double _redactStrength = 0.5;
+    private readonly RedactStyle _redactDefault = new();
+    private Action<bool>? _selectRedactStyle;
+    private Slider? _redactStrengthSlider;
+    private Grid? _redactStrengthRow;
+    private bool _syncingRedact;
     private TextBlock _redactHint = null!;
 
     private TextBox _cropW = null!;
@@ -144,8 +148,11 @@ public sealed class ImageEditorWindow
 
         _redactEditor = new BoxEditor(StageHeight)
         {
-            Fill = new SolidColorBrush(Color.FromArgb(0xEE, 0, 0, 0)),
+            Fill = Brushes.Transparent,
+            NewTag = () => _redactDefault.Copy(),
         };
+        _redactEditor.Changed += SchedulePreview;
+        _redactEditor.LiveChanged += SchedulePreview;
         // Annotations are applied after redaction, so draw them over the redaction boxes here too.
         _annotationLayer = new AnnotationLayer(_redactEditor, () => _canvas.Annotations);
         _redactEditor.Children.Add(_annotationLayer);
@@ -170,6 +177,7 @@ public sealed class ImageEditorWindow
         BuildRedactPanel();
         BuildCropPanel();
         BuildBackgroundPanel();
+        _redactEditor.SelectionChanged += SyncRedactStyle;
 
         var tabs = UI.Segmented<EditorTab>(
         [
@@ -177,9 +185,8 @@ public sealed class ImageEditorWindow
             (EditorTab.Crop, "Crop"), (EditorTab.Background, "Background"),
         ], _tab, tab =>
         {
-            _pending.Stop();
             ShowTab(tab);
-            RefreshPreview();
+            PreviewNow();
         });
 
         var stack = new StackPanel();
@@ -197,16 +204,13 @@ public sealed class ImageEditorWindow
         {
             _closed = true;
             _previewVersion++;
+            _previewDirty = false;
             _pending.Stop();
             _preview?.Dispose();
             _preview = null;
         };
         _window.Loaded += async (_, _) => await LoadAsync();
-        _pending.Tick += (_, _) =>
-        {
-            _pending.Stop();
-            RefreshPreview();
-        };
+        _pending.Tick += (_, _) => TickPreview();
 
         ShowTab(_tab);
         UpdateAdjustBadge();
@@ -258,7 +262,7 @@ public sealed class ImageEditorWindow
         _saveButton.IsEnabled = true;
         ShowCropSize();
         UpdateAdjustBadge();
-        RefreshPreview();
+        PreviewNow();
     }
 
     // MARK: Panels
@@ -349,25 +353,69 @@ public sealed class ImageEditorWindow
         _annotationDots[0].BorderThickness = new Thickness(2.5);
     }
 
+    private RedactStyle RedactStyleOf(BoxEditor.Box box)
+    {
+        if (box.Tag is RedactStyle style) return style;
+        style = _redactDefault.Copy();
+        box.Tag = style;
+        return style;
+    }
+
+    private List<ImageRedaction.Box> RedactionBoxes() => _redactEditor.Boxes.Select(b =>
+    {
+        var style = RedactStyleOf(b);
+        return new ImageRedaction.Box(b.Rect.X, b.Rect.Y, b.Rect.Width, b.Rect.Height, style.Blur, style.Color, style.Strength);
+    }).ToList();
+
     private void BuildRedactPanel()
     {
         _redactHint = UI.Caption("Draw rectangles over the areas to hide. Drag a box to move it, or its corners to resize.");
-        var strengthRow = UI.Row("Blur strength", UI.Slider(0, 100, _redactStrength * 100, v => _redactStrength = v / 100, v => L10n.T($"{Math.Round(v)}%")), 34);
-        strengthRow.Visibility = _redactBlur ? Visibility.Visible : Visibility.Collapsed;
-        _redactPanel.Children.Add(UI.Row("Style", UI.Segmented([(false, "Solid"), (true, "Blur")], false, v =>
+        var strengthControl = UI.Slider(0, 100, _redactDefault.Strength * 100, v =>
         {
-            _redactBlur = v;
+            if (_syncingRedact) return;
+            _redactDefault.Strength = v / 100;
+            if (_redactEditor.Selected is { } box) RedactStyleOf(box).Strength = v / 100;
+            SchedulePreview();
+        }, v => L10n.T($"{Math.Round(v)}%"));
+        _redactStrengthSlider = (Slider)strengthControl.Children[0];
+        var strengthRow = UI.Row("Blur strength", strengthControl, 34);
+        _redactStrengthRow = strengthRow;
+        var (stylePicker, selectStyle) = UI.SegmentedSelector([(false, "Solid"), (true, "Blur")], _redactDefault.Blur, v =>
+        {
+            _redactDefault.Blur = v;
+            if (_redactEditor.Selected is { } box) RedactStyleOf(box).Blur = v;
             strengthRow.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
-            _redactEditor.Fill = v ? new SolidColorBrush(Color.FromArgb(0x99, 0x80, 0x80, 0x80)) : new SolidColorBrush(Color.FromArgb(0xEE, 0, 0, 0));
             _redactHint.Text = L10n.T(v ? "Blur softens details. Use Solid for sensitive information." : "Draw rectangles over the areas to hide. Drag a box to move it, or its corners to resize.");
             _redactEditor.Draw();
-        })).Pad(0, 6));
+            SchedulePreview();
+        });
+        _selectRedactStyle = selectStyle;
+        _redactPanel.Children.Add(UI.Row("Style", stylePicker).Pad(0, 6));
         _redactPanel.Children.Add(strengthRow);
         var detect = new StackPanel { Orientation = Orientation.Horizontal };
         detect.Children.Add(UI.Button("Faces", () => DetectRedactions(true), icon: "\uE77B"));
         detect.Children.Add(UI.Button("Text", () => DetectRedactions(false), icon: "\uE8D2").Pad(6, 0));
         _redactPanel.Children.Add(UI.Row("Detect", detect));
         _redactPanel.Children.Add(_redactHint.Pad(0, 6));
+        SyncRedactStyle();
+    }
+
+    private void SyncRedactStyle()
+    {
+        if (_selectRedactStyle == null || _redactStrengthSlider == null || _redactStrengthRow == null) return;
+        var style = _redactEditor.Selected is { } box ? RedactStyleOf(box) : _redactDefault;
+        _syncingRedact = true;
+        try
+        {
+            _selectRedactStyle(style.Blur);
+            _redactStrengthSlider.Value = Math.Round(style.Strength * 100);
+            _redactStrengthRow.Visibility = style.Blur ? Visibility.Visible : Visibility.Collapsed;
+            _redactHint.Text = L10n.T(style.Blur ? "Blur softens details. Use Solid for sensitive information." : "Draw rectangles over the areas to hide. Drag a box to move it, or its corners to resize.");
+        }
+        finally
+        {
+            _syncingRedact = false;
+        }
     }
 
     private void BuildCropPanel()
@@ -562,6 +610,7 @@ public sealed class ImageEditorWindow
                 _redactEditor.Boxes.Clear();
                 _redactEditor.Select(null);
                 _redactEditor.Draw();
+                SchedulePreview();
                 break;
             case EditorTab.Crop:
                 _cropEditor.SetRatio(null);
@@ -632,29 +681,56 @@ public sealed class ImageEditorWindow
             _ => _backgroundPanel,
         };
         _optionsScroll.ScrollToTop();
-        if (tab == EditorTab.Redact) _annotationLayer.InvalidateVisual();
+        if (tab == EditorTab.Redact)
+        {
+            SyncRedactStyle();
+            _annotationLayer.InvalidateVisual();
+        }
     }
 
     private void SchedulePreview()
     {
         if (_closed) return;
         _previewVersion++;
-        _pending.Stop();
-        _pending.Start();
+        _previewDirty = true;
+        if (!_pending.IsEnabled) _pending.Start();
     }
 
-    private async void RefreshPreview()
+    /// <summary>Runs the latest preview immediately, replacing any older request still rendering.</summary>
+    private void PreviewNow()
+    {
+        if (_closed) return;
+        _previewVersion++;
+        _previewDirty = true;
+        _pending.Stop();
+        TickPreview();
+    }
+
+    private async void TickPreview()
+    {
+        _pending.Stop();
+        if (_closed || !_ready || _previewRendering) return;
+        _previewDirty = false;
+        _previewRendering = true;
+        try { await RefreshPreview(); }
+        finally
+        {
+            _previewRendering = false;
+            if (_previewDirty && !_closed) _pending.Start();
+        }
+    }
+
+    private async Task RefreshPreview()
     {
         if (_closed || !_ready) return;
         var preview = _preview;
         if (preview == null) return;
-        var version = ++_previewVersion;
+        var version = _previewVersion;
         var tab = _tab;
         var state = TakeSnapshot();
         var kind = tab switch
         {
-            EditorTab.Redact => PreviewKind.BeforeRedaction,
-            EditorTab.Annotate => PreviewKind.BeforeAnnotations,
+            EditorTab.Annotate or EditorTab.Redact => PreviewKind.BeforeAnnotations,
             EditorTab.Crop => PreviewKind.BeforeCrop,
             _ => PreviewKind.Full,
         };
@@ -707,15 +783,12 @@ public sealed class ImageEditorWindow
         }
     }
 
-    private enum PreviewKind { Full, BeforeRedaction, BeforeAnnotations, BeforeCrop }
+    private enum PreviewKind { Full, BeforeAnnotations, BeforeCrop }
 
     private static BitmapSource RenderPreview(PreviewKind kind, Snapshot state, MagickImage image, double scale)
     {
         switch (kind)
         {
-            case PreviewKind.BeforeRedaction:
-                state.Adjustments.Apply(image, scale);
-                return Pictures.ToBitmap(image);
             case PreviewKind.BeforeAnnotations:
                 state.Adjustments.Apply(image, scale);
                 ApplyRedactions(image, state);
@@ -744,7 +817,7 @@ public sealed class ImageEditorWindow
 
     private static void ApplyRedactions(MagickImage image, Snapshot state)
     {
-        if (state.Redactions.Count > 0) ImageRedaction.Apply(image, state.Redactions, state.RedactBlur, state.RedactColor, state.RedactStrength);
+        if (state.Redactions.Count > 0) ImageRedaction.Apply(image, state.Redactions);
     }
 
     private static void ApplyAnnotations(MagickImage image, IReadOnlyList<Annotation> annotations)
@@ -801,7 +874,7 @@ public sealed class ImageEditorWindow
 
     private sealed record Snapshot(
         PhotoAdjustments Adjustments,
-        IReadOnlyList<ImageRedaction.Box> Redactions, bool RedactBlur, Rgb RedactColor, double RedactStrength,
+        IReadOnlyList<ImageRedaction.Box> Redactions,
         IReadOnlyList<Annotation> Annotations,
         Rect Crop, bool CropTouched, (int Width, int Height)? ExactSize,
         FrameOptions Frame, bool FrameEnabled)
@@ -815,8 +888,7 @@ public sealed class ImageEditorWindow
         if (_cropTouched && int.TryParse(_cropW.Text, out var pw) && int.TryParse(_cropH.Text, out var ph) && pw > 0 && ph > 0) exact = (pw, ph);
         return new Snapshot(
             _adjustments.Copy(),
-            _redactEditor.Boxes.Select(b => new ImageRedaction.Box(b.Rect.X, b.Rect.Y, b.Rect.Width, b.Rect.Height)).ToList(),
-            _redactBlur, RedactInk, _redactStrength,
+            RedactionBoxes(),
             _canvas.Annotations.ToList(),
             _cropEditor.Crop, _cropTouched, exact,
             _frame, _frameEnabled);
@@ -842,7 +914,7 @@ public sealed class ImageEditorWindow
             var keepMetadata = true;
             if (state.Redactions.Count > 0)
             {
-                ImageRedaction.Apply(image, state.Redactions, state.RedactBlur, state.RedactColor, state.RedactStrength);
+                ImageRedaction.Apply(image, state.Redactions);
                 image.RemoveProfile("exif");
                 image.RemoveProfile("xmp");
                 image.RemoveProfile("iptc");

@@ -73,20 +73,23 @@ the rest run as soon as you drop.
 | **Spreadsheets** (Excel, ODS, CSV, TSV) | Excel · ODS · CSV · TSV · PDF · HTML |
 | **Presentations** (PowerPoint, ODP) | PDF · PNG · JPEG |
 | **Subtitles** (SRT, VTT) | SRT · VTT · Text |
-| **Archives** (ZIP, TAR, TGZ, GZ, RAR, 7Z…) | ZIP · TAR · TGZ, or extract |
+| **Archives** (ZIP, TAR, TGZ, GZ, RAR, 7Z, ISO…) | ZIP · TAR · TGZ · 7Z · ISO, or extract |
 
+RAR archives can be extracted and converted to another archive format, but Adawat does not create RAR archives.
 HEIC files open but are not offered as an output. Presentations need PowerPoint or LibreOffice installed.
 
 ### Tools
 
 - **Photos:** Compress (to a preset, a target size, or a percentage) · Edit (light, color, detail, effects) ·
   Annotate (arrows, text, shapes, highlights, numbered callouts, magnifier) · Add Background · Crop · Redact
-  (detects faces and text) · Rotate · Copy Text (OCR, Arabic included) · Read QR Code · Edit or remove metadata ·
-  Create PDF · Create Collage
-- **PDF:** Compress · Merge · Organize pages (reorder, rotate, duplicate, delete) · Split · Copy Text (OCR) ·
+  (detects faces and text; each box can be solid or blurred with its own strength and live preview) · Rotate ·
+  Extract Text (OCR, Arabic included) · Read QR Code · Edit or remove metadata ·
+  Create Collage
+- **PDF:** Compress · Merge · Organize pages (reorder, rotate, duplicate, delete) · Split ·
   Remove metadata
-- **Video:** Compress · Trim · Crop · Change speed · Save frames · Split into clips · Redact areas over time ·
-  Join · Rotate · Mute · Normalize volume · Remove metadata
+- **Video:** Compress · Trim · Crop · Change speed · Save frames · Split into clips · Redact areas over time
+  (each box can be solid or blurred with its own strength and live preview) · Join · Rotate · Mute · Normalize
+  volume · Remove metadata
 - **Audio:** Compress · Trim · Trim silence · Normalize loudness (two-pass, EBU R128) · Bleep sections ·
   Mono / stereo channels · Audio visualizer video · Remove metadata
 - **QR codes:** create codes for text, links and Wi-Fi, with six dot shapes, four corner styles, gradients, a
@@ -122,9 +125,11 @@ windows/tools/build-installer.ps1                               # Adawat-Setup-x
 `fetch-ffmpeg.ps1` downloads the pinned GPL FFmpeg 8.1 build for `win-x64` and `win-arm64` into
 `windows/build/ffmpeg` (falling back to the current 8.1 GPL build if GitHub has rotated the pinned release out),
 and `Adawat.App` copies it into `tools\` next to `Adawat.exe` on build and publish (and fails the build or publish
-when the files are missing, so neither can silently ship without them). `build-installer.ps1` fetches
-any missing architecture automatically, publishes both versions, verifies that `ffmpeg.exe`, `ffprobe.exe` and
-their license are present in `tools\`, and compiles `windows/installer/Adawat.iss`; pass `-InnoSetup <path to ISCC.exe>`
+when the files are missing, so neither can silently ship without them). The 7-Zip standalone console
+`7zr.exe` 26.06 ships in `windows/tools` (public domain; license text in `windows/tools/7zr-LICENSE.txt`),
+and `Adawat.Core` copies it to `tools\7zr.exe` and its notice to `Licenses\7zr-LICENSE.txt`. `build-installer.ps1` fetches
+any missing architecture automatically, publishes both versions, verifies that `ffmpeg.exe`, `ffprobe.exe`,
+their license, and `7zr.exe` are present in `tools\`, and compiles `windows/installer/Adawat.iss`; pass `-InnoSetup <path to ISCC.exe>`
 if Inno Setup is in a custom location. `adawat-cli` runs any wheel choice from the command line, for testing:
 `adawat-cli list photo.jpg`, `adawat-cli run image.webp photo.jpg`, `adawat-cli doctor`.
 
@@ -137,7 +142,7 @@ if Inno Setup is in a custom location. `adawat-cli` runs any wheel choice from t
 | `windows/src/Adawat.App` | Tray icon, drag watching, the wheel, Floats and the option windows |
 | `windows/src/Adawat.Cli` | The `adawat-cli` command line |
 | `windows/src/Adawat.Core/Platform` | Windows-specific helpers: OCR, PDF printing, clipboard, RTF, QR drawing |
-| `windows/installer`, `windows/tools` | The Inno Setup script, ffmpeg and installer scripts |
+| `windows/installer`, `windows/tools` | The Inno Setup script, bundled 7zr, ffmpeg fetch and installer scripts |
 | `windows/assets` | App icon |
 
 </details>
@@ -150,7 +155,7 @@ Adawat never sends your files anywhere. It has no analytics, no account and no n
 
 Adawat is free software under the [GNU General Public License v3.0](LICENSE): you can use it, study it, share it
 and change it. If you distribute a modified version, it has to stay free under the same license.
-The bundled ffmpeg and the .NET libraries keep their own licenses; see
+The bundled ffmpeg, 7-Zip standalone console (7zr), and the .NET libraries keep their own licenses; see
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 The name **Adawat** and its icon identify this project and are not covered by the license.

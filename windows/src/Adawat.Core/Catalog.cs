@@ -104,7 +104,7 @@ public static class Catalog
             case FileKind.Archive:
             {
                 var current = files.Count == 1 ? ArchiveOps.FormatOf(files[0]) : null;
-                return new[] { "zip", "tar", "tgz" }.Where(format => format != current)
+                return new[] { "zip", "tar", "tgz", "7z", "iso" }.Where(format => format != current)
                     .Select(format => new AdawatOperation($"archive.to-{format}", $"To {ArchiveOps.Title(format)}", Icons.Archive,
                                                           (f, c) => ArchiveOps.Convert(f, format, c)) { Badge = ArchiveOps.Title(format) })
                     .ToList();
@@ -112,7 +112,7 @@ public static class Catalog
             default:
             {
                 // Mixed selections and folders can always be packed.
-                var formats = new List<string> { "zip", "tar", "tgz" };
+                var formats = new List<string> { "zip", "tar", "tgz", "7z", "iso" };
                 if (files.Count == 1 && files.CommonKind() != FileKind.Folder) formats.Add("gz");
                 return formats.Select(format => new AdawatOperation($"archive.{format}", $"To {ArchiveOps.Title(format)}", Icons.Archive,
                                                                     (f, c) => ArchiveOps.Pack(f, format, c)) { Badge = ArchiveOps.Title(format) })
@@ -155,11 +155,10 @@ public static class Catalog
                 ops.Add(Tool("image.crop", "Crop", null, Icons.Crop, ImageOps.SquareCrop, "crop"));
             }
             ops.Add(Tool("image.rotate", "Rotate", null, Icons.Rotate, ImageOps.Rotate, "rotate-image"));
-            ops.Add(Tool("image.ocr", "Copy Text", "Text", Icons.Text, ImageOps.ExtractText));
+            ops.Add(Tool("image.ocr", "Extract Text", "Extract Text", Icons.Text, ImageOps.ExtractText));
             ops.Add(Tool("image.qr", "Read QR Code", "QR Code", Icons.Qr, ImageOps.ReadQrCodes, producesFiles: false));
             if (!single)
             {
-                ops.Add(Tool("image.topdf", "Create PDF", "PDF", Icons.Pdf, ImageOps.MakePdf));
                 ops.Add(Tool("image.collage", "Create Collage", "Collage", Icons.Collage, (f, c) => Collage.Make(f, new CollageOptions(), c), "collage"));
             }
         }
@@ -171,7 +170,6 @@ public static class Catalog
             ops.Add(single ? Tool("pdf.organize", "Organize Pages", "Organize", Icons.Organize, NeedsWindow, "organize")
                            : Tool("pdf.merge", "Merge PDFs", "Merge", Icons.Merge, PdfOps.Merge, "merge"));
             ops.Add(Tool("pdf.split", "Split Pages", "Split", Icons.Split, PdfOps.Split));
-            ops.Add(Tool("pdf.ocr", "Copy Text", "Text", Icons.Text, ImageOps.ExtractText));
         }
 
         if (kinds.SetEquals([FileKind.Video]))

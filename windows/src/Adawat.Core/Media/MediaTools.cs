@@ -3,10 +3,14 @@ using Adawat.Core.Images;
 
 namespace Adawat.Core.Media;
 
-/// <summary>A covered area of a video, shown from Start to End seconds. Rect is in shares (0…1) of the upright frame, top-left origin.</summary>
+/// <summary>A covered area of a video, shown from Start to End seconds. Rect is in shares (0…1) of the upright frame, top-left origin.
+/// Its style fields are optional; when null the caller's defaults apply so every box can be styled on its own.</summary>
 public sealed record VideoRedaction(double X, double Y, double W, double H, double Start, double End)
 {
     public Guid Id { get; init; } = Guid.NewGuid();
+    public bool? Blur { get; init; }
+    public Rgb? Color { get; init; }
+    public double? BlurStrength { get; init; }
 }
 
 public enum VisualizerShape { Landscape, Portrait, Square }
@@ -172,43 +176,75 @@ public static class MediaTools
         return folder != null ? [folder] : outputs;
     }
 
+    internal static string RedactionGraph(IReadOnlyList<VideoRedaction> redactions, bool blur, Rgb color, double blurStrength, bool timed, string finish)
+    {
+        static string Enable(VideoRedaction r) => $"between(t\\,{N(r.Start)}\\,{N(r.End)})";
+        if (redactions.Count == 0) return $"[0:v]{finish}";
+        var g = new System.Text.StringBuilder("[0:v]null[v0];");
+        for (var index = 0; index < redactions.Count; index++)
+        {
+            var r = redactions[index];
+            var enable = timed ? $":enable='{Enable(r)}'" : "";
+            if (r.Blur ?? blur)
+            {
+                var strength = Math.Clamp(r.BlurStrength ?? blurStrength, 0, 1);
+                var divisor = Math.Max(2, (int)Math.Round(4 + strength * 24));
+                var radius = Math.Max(1, (int)Math.Round(1 + strength * 6));
+                g.Append($"[v{index}]split[b{index}][c{index}];[c{index}]crop=w=iw*{N(r.W)}:h=ih*{N(r.H)}:x=iw*{N(r.X)}:y=ih*{N(r.Y)},");
+                g.Append($"scale=w=max(2\\,trunc(iw/{divisor})):h=max(2\\,trunc(ih/{divisor})),scale=w=iw*{divisor}:h=ih*{divisor}:flags=neighbor,boxblur={radius}[p{index}];");
+                g.Append($"[b{index}][p{index}]overlay=x=main_w*{N(r.X)}:y=main_h*{N(r.Y)}{enable}[v{index + 1}];");
+            }
+            else
+            {
+                var c = r.Color ?? color;
+                var hex = $"0x{(int)(c.R * 255):X2}{(int)(c.G * 255):X2}{(int)(c.B * 255):X2}";
+                g.Append($"[v{index}]drawbox=x=iw*{N(r.X)}:y=ih*{N(r.Y)}:w=iw*{N(r.W)}:h=ih*{N(r.H)}:color={hex}@1:t=fill{enable}[v{index + 1}];");
+            }
+        }
+        g.Append($"[v{redactions.Count}]{finish}");
+        return g.ToString();
+    }
+
     /// <summary>Covers each area for its time range: a filled box, or a pixelated blur.</summary>
     public static async Task<string> Redact(string file, IReadOnlyList<VideoRedaction> redactions, bool blur, Rgb color, double blurStrength, OperationContext context)
     {
         if (redactions.Count == 0) throw new AdawatException("Draw at least one redaction.");
         context.Cancellation.ThrowIfCancellationRequested();
         var info = await MediaProbe.Info(file, context.Cancellation);
-        static string Enable(VideoRedaction r) => $"between(t\\,{N(r.Start)}\\,{N(r.End)})";
         var format = info.IsHighDepth ? "yuv420p10le" : "yuv420p";
-        string graph;
-        if (blur)
-        {
-            var strength = Math.Clamp(blurStrength, 0, 1);
-            var divisor = Math.Max(2, (int)Math.Round(4 + strength * 24));
-            var radius = Math.Max(1, (int)Math.Round(1 + strength * 6));
-            var g = new System.Text.StringBuilder("[0:v]null[v0];");
-            for (var index = 0; index < redactions.Count; index++)
-            {
-                var r = redactions[index];
-                g.Append($"[v{index}]split[b{index}][c{index}];[c{index}]crop=w=iw*{N(r.W)}:h=ih*{N(r.H)}:x=iw*{N(r.X)}:y=ih*{N(r.Y)},");
-                g.Append($"scale=w=max(2\\,trunc(iw/{divisor})):h=max(2\\,trunc(ih/{divisor})),scale=w=iw*{divisor}:h=ih*{divisor}:flags=neighbor,boxblur={radius}[p{index}];");
-                g.Append($"[b{index}][p{index}]overlay=x=main_w*{N(r.X)}:y=main_h*{N(r.Y)}:enable='{Enable(r)}'[v{index + 1}];");
-            }
-            g.Append($"[v{redactions.Count}]format={format}[out]");
-            graph = g.ToString();
-        }
-        else
-        {
-            var hex = $"0x{(int)(color.R * 255):X2}{(int)(color.G * 255):X2}{(int)(color.B * 255):X2}";
-            graph = "[0:v]" + string.Join(",", redactions.Select(r => $"drawbox=x=iw*{N(r.X)}:y=ih*{N(r.Y)}:w=iw*{N(r.W)}:h=ih*{N(r.H)}:color={hex}@1:t=fill:enable='{Enable(r)}'"))
-                    + $",format={format}[out]";
-        }
+        var graph = RedactionGraph(redactions, blur, color, blurStrength, timed: true, finish: $"format={format}[out]");
         var ext = VideoExtension(file);
         var output = Output.PathFor(file, ext, "redacted");
         // A redacted copy should not reveal where it was filmed either.
         await MediaOps.Encode(file, output, ["-filter_complex", graph, "-map", "[out]", "-map", "0:a?", "-map_metadata", "-1", .. VideoEncoder(info), "-c:a", "copy", .. FastStart(ext)],
                               info, context.ProgressFor(0, 1), context: context);
         return output;
+    }
+
+    /// <summary>A preview frame at <paramref name="time"/> with the areas active then already covered,
+    /// using the same filters as the saved copy. Null when the frame cannot be read.</summary>
+    public static async Task<byte[]?> RedactPreview(string file, double time, IReadOnlyList<VideoRedaction> redactions, bool blur, Rgb color, double blurStrength, int height = 720)
+    {
+        try
+        {
+            var active = redactions.Where(r => r.Start <= time + 0.001 && time <= r.End + 0.001).ToList();
+            var args = new List<string> { "-ss", FFmpeg.Seconds(time), "-i", file, "-frames:v", "1" };
+            if (active.Count == 0)
+            {
+                args.AddRange(["-vf", $"scale=-2:{height}", "-f", "image2pipe", "-vcodec", "png", "-"]);
+            }
+            else
+            {
+                var graph = RedactionGraph(active, blur, color, blurStrength, timed: false, finish: $"scale=-2:{height}[out]");
+                args.AddRange(["-filter_complex", graph, "-map", "[out]", "-f", "image2pipe", "-vcodec", "png", "-"]);
+            }
+            var bytes = await FFmpeg.Capture(args);
+            return bytes.Length == 0 ? null : bytes;
+        }
+        catch (AdawatException)
+        {
+            return null;
+        }
     }
 
     /// <summary>An MP4 of the audio over an animated waveform, or over a still image.</summary>
@@ -435,5 +471,109 @@ public static class MediaTools
     {
         try { return await FFmpeg.Capture(["-ss", FFmpeg.Seconds(time), "-i", file, "-frames:v", "1", "-vf", $"scale=-2:{height}", "-f", "image2pipe", "-vcodec", "png", "-"]); }
         catch (AdawatException) { return null; }
+    }
+}
+
+/// <summary>Streams filtered BGRA preview frames while a redacted video plays, using the same filters as the saved copy.</summary>
+public sealed class RedactPreviewStream : IDisposable
+{
+    public int Width { get; }
+    public int Height { get; }
+    public event Action<byte[]>? FrameReady;
+    public event Action? Ended;
+
+    private readonly System.Diagnostics.Process _process;
+    private readonly CancellationTokenSource _cancel = new();
+    private bool _started;
+    private volatile bool _disposed;
+
+    private RedactPreviewStream(System.Diagnostics.Process process, int width, int height)
+    {
+        _process = process;
+        Width = width;
+        Height = height;
+    }
+
+    /// <summary>Starts ffmpeg paused at <paramref name="start"/>; call <see cref="Start"/> after subscribing to frames.</summary>
+    public static RedactPreviewStream? Create(string file, double start, IReadOnlyList<VideoRedaction> redactions, bool blur, Rgb color, double blurStrength,
+                                             int width, int height, double fps = 15)
+    {
+        try
+        {
+            var ffmpeg = ProcessRunner.Require("ffmpeg");
+            var shifted = redactions.Where(r => r.End > start + 0.001)
+                .Select(r => r with { Start = Math.Max(0, r.Start - start), End = Math.Max(0, r.End - start) }).ToList();
+            var finish = $"fps={fps.ToString(CultureInfo.InvariantCulture)},scale={width}:{height}[out]";
+            var graph = MediaTools.RedactionGraph(shifted, blur, color, blurStrength, timed: true, finish);
+            var args = new List<string>
+            {
+                "-hide_banner", "-nostdin", "-loglevel", "error",
+                "-ss", FFmpeg.Seconds(start), "-re", "-i", file,
+                "-filter_complex", graph, "-map", "[out]",
+                "-f", "rawvideo", "-pix_fmt", "bgra", "-",
+            };
+            var info = new System.Diagnostics.ProcessStartInfo(ffmpeg)
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            };
+            foreach (var arg in args) info.ArgumentList.Add(arg);
+            var process = new System.Diagnostics.Process { StartInfo = info };
+            if (!process.Start())
+            {
+                process.Dispose();
+                return null;
+            }
+            _ = process.StandardError.ReadToEndAsync();
+            return new RedactPreviewStream(process, width, height);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    public void Start()
+    {
+        if (_started || _disposed) return;
+        _started = true;
+        Pump();
+    }
+
+    private async void Pump()
+    {
+        var frameBytes = Width * Height * 4;
+        var buffer = new byte[frameBytes];
+        try
+        {
+            while (!_disposed)
+            {
+                var read = 0;
+                while (read < frameBytes)
+                {
+                    var n = await _process.StandardOutput.BaseStream.ReadAsync(buffer.AsMemory(read, frameBytes - read), _cancel.Token).ConfigureAwait(false);
+                    if (n == 0) return;
+                    read += n;
+                }
+                var frame = new byte[frameBytes];
+                Buffer.BlockCopy(buffer, 0, frame, 0, frameBytes);
+                FrameReady?.Invoke(frame);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception) { }
+        finally
+        {
+            if (!_disposed) Ended?.Invoke();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        try { _cancel.Cancel(); } catch (ObjectDisposedException) { }
+        try { if (!_process.HasExited) _process.Kill(entireProcessTree: true); } catch { }
+        try { _process.Dispose(); } catch { }
+        try { _cancel.Dispose(); } catch { }
     }
 }

@@ -1,0 +1,8 @@
+7-Zip Standalone Console (7zr) 26.06
+
+Copyright (C) 2026 Igor Pavlov
+
+Source: https://www.7-zip.org/ and https://github.com/ip7z/7zip
+SHA-256 of tools\7zr.exe: E80DB2DAD715A6C5ADABE292D31ED54E11F4E9B99CA349827B50573B175891BC
+
+The reduced standalone 7zr console executable is built from the LZMA SDK, which is in the public domain.

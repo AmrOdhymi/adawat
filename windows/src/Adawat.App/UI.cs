@@ -206,11 +206,15 @@ public static class UI
     }
 
     /// <summary>A segmented control: a row of choices, one selected.</summary>
-    public static Border Segmented<T>(IReadOnlyList<(T Value, string Title)> options, T selected, Action<T> changed)
+    public static Border Segmented<T>(IReadOnlyList<(T Value, string Title)> options, T selected, Action<T> changed) =>
+        SegmentedSelector(options, selected, changed).Control;
+
+    /// <summary>The same segmented control plus a way to show a choice without firing <paramref name="changed"/>.</summary>
+    public static (Border Control, Action<T> Select) SegmentedSelector<T>(IReadOnlyList<(T Value, string Title)> options, T selected, Action<T> changed)
     {
         var panel = new UniformGrid { Rows = 1, Columns = options.Count };
         var buttons = new List<Border>();
-        void Select(int index)
+        void Highlight(int index)
         {
             for (var i = 0; i < buttons.Count; i++)
             {
@@ -219,17 +223,24 @@ public static class UI
                 ((TextBlock)buttons[i].Child).FontWeight = i == index ? FontWeights.SemiBold : FontWeights.Normal;
             }
         }
+        int IndexOf(T value)
+        {
+            for (var i = 0; i < options.Count; i++)
+                if (EqualityComparer<T>.Default.Equals(options[i].Value, value)) return i;
+            return -1;
+        }
         for (var index = 0; index < options.Count; index++)
         {
             var i = index;
             var cell = new Border { MinHeight = 30, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(4), Cursor = Cursors.Hand,
                                     Child = new TextBlock { Text = L10n.T(options[index].Title), FontSize = 12.5, Foreground = Theme.Ink, HorizontalAlignment = HorizontalAlignment.Center }.Font("Theme.Font") }.Radius("Theme.RadiusSmall");
-            cell.MouseLeftButtonUp += (_, _) => { Select(i); changed(options[i].Value); };
+            cell.MouseLeftButtonUp += (_, _) => { Highlight(i); changed(options[i].Value); };
             buttons.Add(cell);
             panel.Children.Add(cell);
         }
-        Select(Math.Max(0, options.Select(o => o.Value).ToList().IndexOf(selected)));
-        return new Border { Background = Theme.ButtonFill, Padding = new Thickness(3), Child = panel }.Radius("Theme.RadiusMedium");
+        Highlight(Math.Max(0, IndexOf(selected)));
+        var control = new Border { Background = Theme.ButtonFill, Padding = new Thickness(3), Child = panel }.Radius("Theme.RadiusMedium");
+        return (control, value => { var index = IndexOf(value); if (index >= 0) Highlight(index); });
     }
 
     public static CheckBox Check(string title, bool value, Action<bool> changed)

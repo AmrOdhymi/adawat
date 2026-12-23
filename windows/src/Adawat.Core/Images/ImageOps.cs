@@ -294,7 +294,6 @@ public static class ImageOps
     public static async Task<IReadOnlyList<string>> ExtractText(IReadOnlyList<string> files, OperationContext context)
     {
         var outputs = new List<string>();
-        var all = new List<string>();
         for (var index = 0; index < files.Count; index++)
         {
             context.Cancellation.ThrowIfCancellationRequested();
@@ -316,11 +315,9 @@ public static class ImageOps
             var output = Output.PathFor(file, "txt");
             await File.WriteAllTextAsync(output, text, context.Cancellation);
             outputs.Add(output);
-            all.Add(text);
         }
-        if (all.Count == 0) throw new AdawatException("No text found");
-        Clipboard.CopyText(string.Join(Environment.NewLine + Environment.NewLine, all));
-        context.Finish("Text copied to clipboard");
+        if (outputs.Count == 0) throw new AdawatException("No text found");
+        context.Finish(outputs.Count == 1 ? "Text extracted from 1 image" : $"Text extracted from {outputs.Count} images");
         return outputs;
     }
 

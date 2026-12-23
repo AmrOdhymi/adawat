@@ -21,18 +21,25 @@ public static class ColorWell
         "#7C2D12", "#365314", "#0F766E", "#312E81", "#701A75", "#881337",
     ];
 
-    public static Border Make(Color value, Action<Color> changed)
+    public static Border Make(Color value, Action<Color> changed) => Make(value, changed, out _);
+
+    public static Border Make(Color value, Action<Color> changed, out Action<Color> set)
     {
         var swatch = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), Background = new SolidColorBrush(value), BorderBrush = Theme.Hairline, BorderThickness = new Thickness(1.5), Cursor = Cursors.Hand };
         var popup = new Popup { PlacementTarget = swatch, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true };
         var grid = new UniformGrid { Columns = 6 };
         var hex = new TextBox { Height = 24, Margin = new Thickness(0, 8, 0, 0), VerticalContentAlignment = VerticalAlignment.Center, Text = QrDesign.Hex(value), FlowDirection = FlowDirection.LeftToRight };
-        void Set(Color color)
+        void Show(Color color)
         {
             swatch.Background = new SolidColorBrush(color);
             hex.Text = QrDesign.Hex(color);
+        }
+        void Set(Color color)
+        {
+            Show(color);
             changed(color);
         }
+        set = Show;
         foreach (var code in Palette)
         {
             var color = (Color)ColorConverter.ConvertFromString(code);

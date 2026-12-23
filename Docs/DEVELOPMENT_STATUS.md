@@ -1,6 +1,6 @@
 # حالة التطوير
 
-> آخر تحديث: 2026-12-21 — **تنظيف لوحة شريط المهام وتنظيم Tools وبطاقات Network Programs (S-202)**: إزالة `Open Network details` وبقاء فتح Network Usage بنقر مراقب الشبكة، وثلاث بطاقات TOP PROGRAMS ثابتة الارتفاع بأماكن فارغة شبه شفافة تُملأ/تُفرَّغ دون تغيير حجم اللوحة، وإزالة Translate Screen من Tools وإضافة Launcher/Clipboard/Notepad/Documents/Spell Check/Record Screen/Make QR بلا فاصل أبيض، وفتح القوائم الفرعية بجانب القائمة الأصلية مع الانقلاب يسارًا تلقائيًا عند عدم وجود مساحة، وإزالة Properties ونقل ↓/↑ إلى عمود متمركز وسط بطاقات Network Programs مع تأكيد استخدام نفس `NetworkProcessMonitor` لتحديث كل البرامج المتصلة بكفاءة أعلى ثلاثة في الـ tray؛ البناء 0 أخطاء ولقطات `taskbar-network-panel`/`network-programs`/`network` (S-202)؛ اختبار الأدوات والقوائم يدويًا بانتظار المستخدم (T-73)؛ وسابقاً — **متابعة حاجب البرامج وشريط المهام (S-201)**: إزالة عنوان NETWORK MONITOR ومؤشر LIVE من لوحة شريط المهام واستبدالهما بأيقونة قفل حالة الحاجب التي تفتح Network Programs وتُغذّى من `FirewallStatusCache` (قراءة خارج خيط الواجهة كل ثانيتين + تحديث فوري بعد إجراءات الجدار/المساعد/الوضع المتقدم + حالة غير مقروءة عند الاستثناء) مع تمركز اسم المحوّل، وإزالة زر Network Programs من Network Usage، وبطاقات Network Programs مدمجة مع قائمة سياق للنقر الأيمن/`⋯` تعرض المسار والعدادات ونقاط النهاية مع Open file location وProperties، وإصلاح تجمّدات التحديث المتكرر بنشر `PublishedState` ثابت بلا قفل في `NetworkProcessMonitor` وقراءات UI غير حاجبة وتفريق `StateSignature`/`RowSetSignature` وإعادة ترتيب/تحديث موضعي؛ التحقق: بناء Release 0 أخطاء + `NetCoreTest` 15/15 + `etwcoretest` 34/34 + ضغط نواة 14,924,949 قراءة/6s بلا قراءة >50ms + استجابة WPF مؤقتة 91 نبضة/10s بأقصى فجوة 119.7ms + ثلاث لقطات؛ النقر على الأيقونة/القوائم/الخصائص وألوان الحاجب عبر UAC وتغيّر الثيم/DPI بانتظار المستخدم (T-72)؛ والتعبئة الأولى قد تستغرق ~0.6s مرة واحدة؛ **وسابقاً — حاجب البرامج (المرحلة 3)**: وضع متقدم اختياري لقياس TCP + UDP لكل برنامج عبر جلسة ETW مرتفعة (`NetworkEtw.cs`: `NetworkEtwSession`/`NetworkEtwRollingWindow`/`NetworkTrafficMode`، و`NetworkEtwClient` لدورة حياته محلياً أو عبر أنبوب المساعد المرتفع، وأفعال `network-advanced-start`/`network-advanced-stop`/`network-rates`، ومفتاح Advanced mode وشريحة TCP only/All traffic، ووسم الوضع وتلميحات المصدر في لوحة الشريط) مع رجوع تلقائي إلى TCP ESTATS؛ التحقق: بناء Release 0 أخطاء + 34 فحص نواة ETW + 7 فحوص تكامل أنبوب المساعد + لقطتا `network-programs`/`taskbar-network-panel`؛ بدء ETW المرتفع وUAC والقياس الحي لـUDP والنقر التفاعلي لم تُختبر آلياً (S-200)؛ وسابقاً — الأوضاع الاتجاهية (S-199) والعرض/الترتيب (S-198).
+> آخر تحديث: 2026-12-23 — **المرحلة 9: التحقق النهائي وتحديث التوثيق (S-207) لتغطية المراحل 6–8 (S-204–S-206)**: تعتيم/إخفاء مستقل لكل مربع مع معاينة حية في الصور والفيديو (S-204)، وكتابة أرشيفات 7Z عبر `7zr.exe` 26.06 المضمّن (600,064 بايت، SHA-256 `E80DB2DAD715A6C5ADABE292D31ED54E11F4E9B99CA349827B50573B175891BC`) مع ترخيصه وفحص المثبّت (S-205)، وإنشاء/قراءة ISO 9660/Joliet/Rock Ridge عبر `Iso9660.cs` المدارة بالكامل دون أدوات خارجية (28 فحصاً، S-206)؛ التحقق: بناءا Release للتطبيق وCLI بـ0 أخطاء، اختبار المراحل `168 passed, 0 failed` وsmoke `60 passed, 0 failed`، واستخراج صورة ISO مولّدة بـ`IMAPI2FS`، وتحديث `CHANGELOG` و`TEST_REPORT` و`PROJECT_ANALYSIS` و`README` و`README.ar` و`THIRD-PARTY-NOTICES` (S-207)؛ التحقق اليدوي للواجهات والأرشيفات بانتظار المستخدم (T-74)؛ وسابقاً — **تنظيف لوحة شريط المهام وتنظيم Tools وبطاقات Network Programs (S-202)**: إزالة `Open Network details` وبقاء فتح Network Usage بنقر مراقب الشبكة، وثلاث بطاقات TOP PROGRAMS ثابتة الارتفاع بأماكن فارغة شبه شفافة تُملأ/تُفرَّغ دون تغيير حجم اللوحة، وإزالة Translate Screen من Tools وإضافة Launcher/Clipboard/Notepad/Documents/Spell Check/Record Screen/Make QR بلا فاصل أبيض، وفتح القوائم الفرعية بجانب القائمة الأصلية مع الانقلاب يسارًا تلقائيًا عند عدم وجود مساحة، وإزالة Properties ونقل ↓/↑ إلى عمود متمركز وسط بطاقات Network Programs مع تأكيد استخدام نفس `NetworkProcessMonitor` لتحديث كل البرامج المتصلة بكفاءة أعلى ثلاثة في الـ tray؛ البناء 0 أخطاء ولقطات `taskbar-network-panel`/`network-programs`/`network` (S-202)؛ اختبار الأدوات والقوائم يدويًا بانتظار المستخدم (T-73)؛ وسابقاً — **متابعة حاجب البرامج وشريط المهام (S-201)**: إزالة عنوان NETWORK MONITOR ومؤشر LIVE من لوحة شريط المهام واستبدالهما بأيقونة قفل حالة الحاجب التي تفتح Network Programs وتُغذّى من `FirewallStatusCache` (قراءة خارج خيط الواجهة كل ثانيتين + تحديث فوري بعد إجراءات الجدار/المساعد/الوضع المتقدم + حالة غير مقروءة عند الاستثناء) مع تمركز اسم المحوّل، وإزالة زر Network Programs من Network Usage، وبطاقات Network Programs مدمجة مع قائمة سياق للنقر الأيمن/`⋯` تعرض المسار والعدادات ونقاط النهاية مع Open file location وProperties، وإصلاح تجمّدات التحديث المتكرر بنشر `PublishedState` ثابت بلا قفل في `NetworkProcessMonitor` وقراءات UI غير حاجبة وتفريق `StateSignature`/`RowSetSignature` وإعادة ترتيب/تحديث موضعي؛ التحقق: بناء Release 0 أخطاء + `NetCoreTest` 15/15 + `etwcoretest` 34/34 + ضغط نواة 14,924,949 قراءة/6s بلا قراءة >50ms + استجابة WPF مؤقتة 91 نبضة/10s بأقصى فجوة 119.7ms + ثلاث لقطات؛ النقر على الأيقونة/القوائم/الخصائص وألوان الحاجب عبر UAC وتغيّر الثيم/DPI بانتظار المستخدم (T-72)؛ والتعبئة الأولى قد تستغرق ~0.6s مرة واحدة؛ **وسابقاً — حاجب البرامج (المرحلة 3)**: وضع متقدم اختياري لقياس TCP + UDP لكل برنامج عبر جلسة ETW مرتفعة (`NetworkEtw.cs`: `NetworkEtwSession`/`NetworkEtwRollingWindow`/`NetworkTrafficMode`، و`NetworkEtwClient` لدورة حياته محلياً أو عبر أنبوب المساعد المرتفع، وأفعال `network-advanced-start`/`network-advanced-stop`/`network-rates`، ومفتاح Advanced mode وشريحة TCP only/All traffic، ووسم الوضع وتلميحات المصدر في لوحة الشريط) مع رجوع تلقائي إلى TCP ESTATS؛ التحقق: بناء Release 0 أخطاء + 34 فحص نواة ETW + 7 فحوص تكامل أنبوب المساعد + لقطتا `network-programs`/`taskbar-network-panel`؛ بدء ETW المرتفع وUAC والقياس الحي لـUDP والنقر التفاعلي لم تُختبر آلياً (S-200)؛ وسابقاً — الأوضاع الاتجاهية (S-199) والعرض/الترتيب (S-198).
 > المرجع: `Docs/PROJECT_AUDIT.md` للتفاصيل، و`Docs/DEVELOPMENT_ROADMAP.md` لترتيب المراحل.
 
 ---
@@ -9,11 +9,11 @@
 
 | البند | القيمة |
 |---|---|
-| المرحلة الحالية | **المرحلة 4 — عارض النصوص المنسّق/PDF (نُفِّذت، مراجعة ساكنة + تحديث 2026-11-26، بانتظار بناء واختبار المستخدم)** |
-| المرحلة النشطة التالية | المرحلة 5 (بعد تحقق المستخدم من الثيمين والعارض) |
-| آخر التزام كودي | `c8190e0 add drag ordering, reorder settings tabs, fix restore defaults, remove network chevron` |
-| تعديلات الكود في هذه المرحلة | `Theme.cs`, `UI.cs`, `Settings.cs`, `SettingsWindow.cs`, `Native.cs`, `Program.cs`, `Snapshots.cs`, `MarkdownViewer.cs`, `Documents/*` + نوافذ العجلة/HUD/Float/الحافظة/المفكرة/QR/اللقطة/التعليقات |
-| حالة البناء/التشغيل | بناء Release ناجح 2026-12-20 (0 أخطاء، تحذيرات قائمة: `NU1900` و`CS0108` و`IL3000` و`CS9336`)؛ اختبار WPF مؤقت للثيم `ALL PASSED` (28 فحصاً) ولقطات الثيمين والنشر الذاتي الأحادي 36 ملفاً مع `tools\`؛ التشغيل اليدوي عند المستخدم |
+| المرحلة الحالية | **المرحلة 4 — عارض النصوص المنسّق/PDF + تحسينات الوسائط والأرشيف (المراحل 6–9): تحقق آلي كامل، بانتظار اختبار المستخدم اليدوي** |
+| المرحلة النشطة التالية | لا مرحلة برمجية جارية؛ بانتظار اختبار المستخدم اليدوي (T-74) ثم النشر |
+| آخر التزام كودي | `f79c166 Keep rotate preview centered in its frame` |
+| تعديلات الكود في هذه المرحلة | `Adjustments.cs`, `MediaTools.cs`, `ArchiveOps.cs`, `Catalog.cs`, `Iso9660.cs` (جديد), `RedactStyle.cs` (جديد), `Editors.cs`, `UI.cs`, `ImageEditorWindow.cs`, `ImageWindows.cs`, `QrWindow.cs`, `VideoWindows.cs`, `Adawat.Core.csproj`, `build-installer.ps1`, `windows/tools/7zr.exe` و`7zr-LICENSE.txt` (جديدان) |
+| حالة البناء/التشغيل | بناءا Release للتطبيق وCLI ناجحان 2026-12-23 (0 أخطاء، تحذيرات قائمة: `NU1900` و`CS0108` و`IL3000` و`CS9336`)؛ اختبار المراحل `168 passed, 0 failed` وsmoke `60 passed, 0 failed`؛ `7zr.exe` (600,064 بايت) في `tools\` بمخرجات البناء؛ التشغيل اليدوي عند المستخدم (T-74) |
 
 ### إحصاء المتطلبات
 
@@ -772,6 +772,70 @@
 
 ---
 
+## 3.33 تعتيم/إخفاء مستقل لكل مربع مع معاينة حية (المرحلة 6) (2026-12-23)
+
+> **الطلب:** أن يكون لكل مستطيل تعتيم/إخفاء في الصور والفيديو نمطه الخاص (ضبابي بقوة محددة أو صلب بلون) بدلاً من نمط عام واحد لكل المربعات، مع معاينة حية مطابقة للحفظ وأثناء تشغيل الفيديو.
+
+| الملف | التغيير |
+|---|---|
+| `Adawat.Core/Images/Adjustments.cs` | حقول اختيارية `Blur`/`Color`/`BlurStrength` في `ImageRedaction.Box` مع `Apply(image, boxes)` الذي يطبّق نمط كل مربع ويرجع للقيم الافتراضية عند غيابها، وبقاء التحميلات القديمة للتوافق؛ وتحديث `Save`. |
+| `Adawat.Core/Media/MediaTools.cs` | حقول اختيارية مماثلة في `VideoRedaction`، واستخراج `RedactionGraph` المشترك بين الحفظ والمعاينة ليدعم خلط الصلب/الضبابي لكل مربع، و`RedactPreview` لصورة معاينة عند زمن محدد، و`RedactPreviewStream` يبثّ إطارات BGRA مفلترة أثناء التشغيل بنفس مرشحات الحفظ ويقبل الإلغاء والتحرير. |
+| `Adawat.App/Windows/RedactStyle.cs` (جديد) | نموذج نمط المربع الواحد (`Blur`/`Color`/`Strength`) مع `Copy` و`ToColor`. |
+| `Adawat.App/Windows/Editors.cs` و`UI.cs` | `BoxEditor.FillFor`/`NewTag`/`LiveChanged` وتحديث تلقائي للمعاينة، و`UI.SegmentedSelector` و`ColorWell.Make(... out Action<Color> set)` لعرض النمط المحدد دون إطلاق التغيير. |
+| `Adawat.App/Windows/ImageWindows.cs` و`ImageEditorWindow.cs` و`QrWindow.cs` | مزامنة نمط المربع المحدد وضبطه على حدة في Redact Photo ومحرر الصور (تبويب Redact) مع معاينة حية/مفلترة متسقة. |
+| `Adawat.App/Windows/VideoWindows.cs` | نمط مستقل لكل مربع في Redact Video مع عناصر النمط ومعاينة حية/متفلترة أثناء التشغيل، وعناوين شرائح `Box N · Blur/Solid`، وقائمة تمرير للمربعات. |
+
+**التحقق:** `dotnet build windows\src\Adawat.App\Adawat.App.csproj -c Release` نجح بـ0 أخطاء (بقيت `NU1900` و`CS9336` و`CS0108`). فحوص المرحلة 6 في اختبار المراحل (معاينات ضبابية/صلبة حية وتغيير القوة وتصدير مطابق، ربط المعاينة بمربع نشط، بثّ التشغيل للصلب/الضبابي، استقلال نمط كل مربع في الفيديو والصور) نجحت ضمن `168 passed, 0 failed` وsmoke `60 passed, 0 failed`. ⚠️ النقرات والسحب اليدوي في النوافذ لم تُختبر بعد (T-74).
+
+---
+
+## 3.34 كتابة أرشيفات 7Z عبر 7zr المضمّن ودمجها في العجلة (المرحلة 7) (2026-12-23)
+
+> **الطلب:** إضافة إنشاء أرشيفات 7Z (للضغط والتحويل) إلى جانب ZIP/TAR/TGZ مع بقاء RAR للاستخراج/التحويل فقط.
+
+| الملف | التغيير |
+|---|---|
+| `windows/tools/7zr.exe` و`7zr-LICENSE.txt` (جديد) | 7-Zip Standalone Console 26.06 (600,064 بايت، SHA-256 `E80DB2DAD715A6C5ADABE292D31ED54E11F4E9B99CA349827B50573B175891BC`، مبني من LZMA SDK في الملكية العامة) مع إشعار/ترخيص يذكر المصدر والبصمة. |
+| `Adawat.Core/Adawat.Core.csproj` | تضمين `..\..\tools\7zr.exe` إلى `tools\7zr.exe` مع `ExcludeFromSingleFile="true"` و`7zr-LICENSE.txt` إلى `Licenses\7zr-LICENSE.txt`. |
+| `windows/tools/build-installer.ps1` | التحقق من وجود `ffmpeg.exe` و`ffprobe.exe` و`ffmpeg-LICENSE.txt` و`7zr.exe` في `tools\` بعد النشر. |
+| `Adawat.Core/ArchiveOps.cs` | `FormatOf` يعرف `7z`؛ `Write7z` يكتب قائمة مسارات UTF-8 مؤقتة ويشغّل `7zr a -t7z -y -scsUTF-8 -bsp0 -bso0 <output> @<list>` مع حذف الناتج عند الفشل ورسالة واضحة عند غياب الأداة، ويُستخدم في `Pack` و`Convert`؛ الاستخراج عبر SharpCompress. |
+| `Adawat.Core/Catalog.cs` | إضافة `7z` إلى `archive.7z`/`archive.to-7z` مع تخطي التحويل عندما يكون الأرشيف الحالي 7Z، وبقاء إنشاء RAR غير مدعوم. |
+
+**التحقق:** البناءان Release للتطبيق وCLI بـ0 أخطاء (بقيت `NU1900`). نجحت 13 حالة 7Z في اختبار المراحل (تمييز الصيغة والعنوان والكتالوج، ZIP→7Z وبصمة 7Z `37 7A BC AF 27 1C`، تخطي 7Z→7Z، الاستخراج المطابق، ضغط مجلد/ملف واحد، 7Z→ZIP، رفض إنشاء RAR) وفحوص CLI للقائمة والتشغيل والاستخراج والأسماء العربية/الطويلة والأخطاء، ضمن `168 passed, 0 failed` وsmoke `60 passed, 0 failed`. ⚠️ التحقق اليدوي من النوافذ بانتظار المستخدم (T-74).
+
+**حدود معروفة:** إنشاء RAR غير مدعوم؛ RAR يُستخرج ويُحوَّل فقط. يعتمد إنشاء 7Z على وجود `tools\7zr.exe` المضمّن بجانب التطبيق.
+
+---
+
+## 3.35 إنشاء/قراءة صور ISO 9660/Joliet/Rock Ridge المدارة بالكامل (المرحلة 8) (2026-12-23)
+
+> **الطلب:** إضافة إنشاء وقراءة صور ISO (للضغط والتحويل والاستخراج) دون حزم NuGet أو أدوات خارجية أو التزامات ترخيص إضافية.
+
+| الملف | التغيير |
+|---|---|
+| `Adawat.Core/Iso9660.cs` (جديد) | كاتب/قارئ ISO 9660 مُدار بالكامل: قطاعات 2048 بايت ووصفات Primary + Joliet + Terminator مع امتدادات Rock Ridge (`SP`/`RR`/`PX`/`TF`/`NM` ومناطق `CE` التكملية) للأسماء الطويلة/اليونيكودية؛ القارئ يختار Rock Ridge عند وجود `SP` في الجذر وإلا Joliet، ويدعم الأسماء الطويلة والملفات متعددة الامتدادات، ويتحقق من حجم القطاع، ويعقّم مسارات الاستخراج، وينظّف الناتج الجزئي عند الخطأ/الإلغاء. |
+| `Adawat.Core/ArchiveOps.cs` | إضافة `iso` إلى `FormatOf` و`Pack` و`Convert` وإلى `ExtractTo` عبر `Iso9660.Extract`. |
+| `Adawat.Core/Catalog.cs` | إضافة `iso` إلى `archive.iso`/`archive.to-iso` مع تخطيها عندما يكون الأرشيف الحالي ISO. |
+
+**التحقق:** البناءان Release بـ0 أخطاء. أُضيف 28 فحصاً جديداً في اختبار المراحل غطى دورة مجلد/ملف واحد ومجلدات متداخلة/بمسافات/فارغة وملفات صفرية وتطابق الملفات الثنائية وأسماء 74 حرفاً وأسماء يونيكود طويلة عبر `CE` وإيموجي/عربية/بلا امتداد وتحويل ZIP/7Z↔ISO ورفض ISO غير الصالح وتنظيف الناتج والإلغاء ورفض إنشاء RAR؛ النتيجة الكلية `168 passed, 0 failed` وsmoke `60 passed, 0 failed`. كما استُخرجت صورة ISO مولّدة بأداة Windows `IMAPI2FS` عبر Adawat بنجاح وطابقت الشجرة الأصلية (7 عناصر)، واختُبر CLI في `list` و`run archive.iso` و`archive.extract` و`archive.to-7z`.
+
+**حدود معروفة:** `bsdtar` الخارجي (libarchive 3.5.2) لا يحل أسماء سجلات `CE` التي يكتبها Adawat ويعود إلى أسماء Primary، بينما قارئ Adawat يقرأها صحيحة. ⚠️ النقرات اليدوية لم تُختبر بعد (T-74).
+
+---
+
+## 3.36 المرحلة 9: التحقق النهائي وتحديث التوثيق (2026-12-23)
+
+| الملف | التغيير |
+|---|---|
+| `Docs/CHANGELOG.md` و`Docs/TEST_REPORT.md` و`Docs/DEVELOPMENT_STATUS.md` | إضافة سجلات S-204–S-207 وتفاصيل المراحل 6–8 وتحديث السجل والجدول الزمني وحالة البناء/التشغيل وإضافة T-74. |
+| `Docs/PROJECT_ANALYSIS.md` | إضافة `Iso9660.cs`/`RedactStyle.cs`/`7zr` إلى الشجرة والجداول، وتحديث `ArchiveOps`/`Adjustments`/`MediaTools`/نوافذ التعتيم و`7zr.exe` في الأدوات والبناء، ومعرّفات `archive.7z`/`archive.iso`/`archive.to-7z`/`archive.to-iso` وتدفق التعتيم والأرشيف والقيود. |
+| `Docs/README.md` و`Docs/README.ar.md` | تحديث صيغ الأرشيف إلى ZIP/TAR/TGZ/7Z/ISO مع توضيح أن RAR للاستخراج/التحويل فقط، والتعتيم المستقل لكل مربع مع المعاينة الحية، وتضمين `7zr.exe` وترخيصه وفحص المثبّت، وإشعار الترخيص. |
+| `Docs/THIRD-PARTY-NOTICES.md` | إضافة قسم 7-Zip Standalone Console (7zr) 26.06 — الملكية العامة مع المصدر والبصمة ومسار الترخيص `Licenses\7zr-LICENSE.txt`. |
+
+**التحقق:** بناءا Release للتطبيق وCLI بـ0 أخطاء (بقيت `NU1900` و`CS9336` و`CS0108`)؛ اختبار المراحل `168 passed, 0 failed` وsmoke `60 passed, 0 failed`؛ `windows/tools/7zr.exe` حجمه 600,064 بايت وبصمة SHA-256 `E80DB2DAD715A6C5ADABE292D31ED54E11F4E9B99CA349827B50573B175891BC` ومُضمَّن في `tools\7zr.exe` بمخرجات البناء؛ والتحقق من BOM ونهايات الأسطر لكل وثيقة معدّلة. لم تُمس العمليات الحية ولا `%APPDATA%\Adawat` الحي ولا `Docs/bluetooth-send-investigation-notes.md`، والتغييرات غير مُودَعة. ⚠️ التحقق اليدوي والتحقق من المثبّت بانتظار المستخدم (T-74).
+
+---
+
 ## 4. ما يحتاج إلى تأكيد من المستخدم
 
 1. ~~الموافقة على ترتيب المراحل~~ — تمت.
@@ -821,5 +885,7 @@
 40. **لوحة شريط المهام وبطاقات Network Programs واستجابة التحديث المتكرر (2026-12-21):** أُزيل عنوان NETWORK MONITOR ومؤشر LIVE واستُبدل بأيقونة قفل حالة الحاجب التي تفتح Network Programs وتتلوّن من `FirewallStatusCache` (قراءة خارج خيط الواجهة كل ثانيتين وتحديث فوري بعد إجراءات الجدار/المساعد/الوضع المتقدم)، مع تمركز اسم المحوّل وإزالة زر Network Programs من Network Usage، وبطاقات Network Programs مدمجة بقائمة سياق (يمين الفأرة/`⋯`) تعرض المسار والعدادات ونقاط النهاية مع Open file location وProperties، و`NetworkProcessMonitor` ينشر `PublishedState` ثابتاً بلا قفل لقراءات UI مع إعادة بناء/ترتيب تدريجي في Network Programs؛ البناء 0 أخطاء و`NetCoreTest` 15/15 و`etwcoretest` 34/34 وضغط النواة بلا قراءات >50ms واستجابة UI مؤقتة 91 نبضة/10s بأقصى فجوة 119.7ms ولقطات `network-programs`/`taskbar-network-panel`/`network` (S-201)؛ يحتاج تأكيد المستخدم بعد النشر في T-72 (اختفاء العنوان/LIVE وزر Network Programs، عمل أيقونة الحاجب وألوانها وتلميحها وفتحها Network Programs وفق حالات المساعد/الحجب/تعذر القراءة، تمركز اسم المحوّل، عمل قائمة السياق وOpen file location/Properties والتعطيل عند غياب الملف، استمرار التحديث والترتيب والتمرير والمنتقي دون تجمّد عبر دقيقة–دقيقتين، وسلامة الثيم/DPI).
 
 41. **تثبيت صفوف TOP PROGRAMS وتنظيم Tools وأعمدة Network Programs (2026-12-21):** أُزيل `Open Network details` من لوحة شريط المهام (يبقى فتح Network Usage بنقر مراقب الشبكة)، وصارت بطاقات TOP PROGRAMS الثلاث ثابتة الارتفاع والظهور دائمًا بأماكن فارغة شبه شفافة (`Opacity=0.28`) بأيقونة كرة أرضية خفيفة تُملأ/تُفرَّغ دون تغيير حجم اللوحة؛ وأُزيلت Translate Screen من Tools وأُضيفت Launcher وClipboard وNotepad وDocuments وSpell Check وRecord Screen وMake QR بلا فاصل أبيض (ثم أُزيلت لاحقًا Extract Text وColor Picker وScreenshot وScan QR وBluetooth Transfer)، وصارت القوائم الفرعية تُفتح بجانب القائمة الأصلية وتنقلب يسارًا تلقائيًا عند عدم وجود مساحة؛ وفي Network Programs أُزيل Properties وبقي Open file location ونُقلت ↓/↑ إلى عمود متمركز وسط البطاقة بعد الاسم؛ وتأكيد أن قراءة البرامج المتصلة تستخدم نفس `NetworkProcessMonitor` المشترك (`AllPrograms` بلا قفل من اللقطة المنشورة، كل ثانيتين) المستخدم لأعلى ثلاثة في الـ tray؛ البناء 0 أخطاء ولقطات `taskbar-network-panel`/`network-programs`/`network` (S-202)؛ يحتاج تأكيد المستخدم بعد النشر في T-73 (ثبات حجم اللوحة وظهور الأماكن الفارغة الخفيفة عند اختفاء/ظهور البرامج، إزالة Open Network details، فتح كل أدوات Tools الجديدة، إزالة Properties وموضع ↓/↑ وسط البطاقة، وتحديث البرامج المتصلة بكفاءة أعلى ثلاثة).
+
+42. **التعتيم المستقل لكل مربع وأرشيفات 7Z وISO (2026-12-23):** أُضيف نمط مستقل لكل مربع (ضبابي بقوة/صلب بلون) مع معاينة حية في الصور والفيديو (S-204)، وكتابة 7Z عبر `7zr.exe` 26.06 المضمّن مع ترخيصه وفحص المثبّت (S-205)، وإنشاء/قراءة ISO 9660/Joliet/Rock Ridge عبر `Iso9660.cs` المدارة دون أدوات خارجية (S-206)، وحُدِّث التوثيق وتحقق البناءان واختبار المراحل `168 passed, 0 failed` وsmoke `60 passed, 0 failed` (S-207)؛ يحتاج تأكيد المستخدم بعد النشر في T-74 (تعتيم مربعات متعددة بأنماط ولون/قوة مختلفين في الصور والفيديو وتطابق المعاينة الحية مع الناتج، إنشاء/فتح/استخراج 7Z وISO بأسماء عربية/طويلة والتحويل بينها ورفض RAR للإنشاء، وجود `tools\7zr.exe` و`Licenses\7zr-LICENSE.txt` بعد التثبيت/الترقية، تنظيف النواتج الجزئية عند الفشل/الإلغاء، والثيمان وDPI).
 
 > لا يُعتبر أي متطلب مكتملاً إلا بعد تعديل الكود ومراجعته، ثم بناء واختبار المستخدم.

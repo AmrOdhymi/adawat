@@ -44,10 +44,10 @@
 | المقياس | القيمة |
 |---|---|
 | عدد مشاريع الحل | 3 |
-| ملفات C# داخل `windows/src` | 82 ملفًا |
-| إجمالي أسطر C# | نحو 15,722 سطرًا |
-| `Adawat.Core` | 39 ملفًا / نحو 5,746 سطرًا |
-| `Adawat.App` | 42 ملفًا / نحو 9,884 سطرًا |
+| ملفات C# داخل `windows/src` | 164 ملفًا |
+| إجمالي أسطر C# | نحو 55,037 سطرًا |
+| `Adawat.Core` | 72 ملفًا / نحو 17,134 سطرًا |
+| `Adawat.App` | 91 ملفًا / نحو 37,811 سطرًا |
 | `Adawat.Cli` | ملف واحد / نحو 92 سطرًا |
 | ملفات XAML | لا يوجد (كل الواجهات مبنية برمجيًا بـ C#) |
 | قاعدة بيانات | لا يوجد |
@@ -148,6 +148,8 @@ adawat/
    ├─ tools/
    │  ├─ fetch-ffmpeg.ps1           # تنزيل ffmpeg المثبّت الإصدار
    │  ├─ build-installer.ps1        # نشر + بناء مثبّت x64/ARM64
+   │  ├─ 7zr.exe                    # 7-Zip Standalone Console 26.06 (الملكية العامة)
+   │  ├─ 7zr-LICENSE.txt            # إشعار/ترخيص 7zr وبصمة SHA-256
    │  └─ make-wizard-images.py
    └─ src/
       ├─ Adawat.Core/
@@ -160,6 +162,7 @@ adawat/
       │  ├─ FileActions.cs
       │  ├─ Compression.cs
       │  ├─ ArchiveOps.cs
+      │  ├─ Iso9660.cs
       │  ├─ Qr.cs
       │  ├─ ProcessRunner.cs
       │  ├─ Support.cs
@@ -247,6 +250,7 @@ adawat/
       │     ├─ MediaKit.cs
       │     ├─ PdfWindows.cs
       │     ├─ QrWindow.cs
+      │     ├─ RedactStyle.cs
       │     └─ VideoWindows.cs
       └─ Adawat.Cli/
          ├─ Adawat.Cli.csproj
@@ -294,7 +298,7 @@ adawat/
 | `ClosedXML` | 0.105.1 | Core | إنشاء ملفات Excel وقراءتها. |
 | `ExcelDataReader` | 3.9.0 | Core | قراءة ملفات XLS القديمة. |
 | `Markdig` | 1.4.1 | Core | تحويل Markdown إلى HTML. |
-| `SharpCompress` | 1.0.0 | Core | قراءة RAR و7-Zip والأرشيفات المتنوعة. |
+| `SharpCompress` | 1.0.0 | Core | قراءة/استخراج RAR و7-Zip والأرشيفات المتنوعة (كتابة 7Z عبر 7zr المضمّن). |
 | `QRCoder` | 1.8.1 | Core | توليد مصفوفة QR. |
 | `ZXing.Net` | 0.16.11 | Core | قراءة QR/الباركود من الصور. |
 | `Microsoft.Web.WebView2` | 1.0.4258.31 | Core | طباعة HTML إلى PDF عبر محرك Edge. |
@@ -306,6 +310,7 @@ adawat/
 |---|---|---|
 | `ffmpeg` | تحويل وضغط الفيديو والصوت، استخراج الصوت، Bleep، Visualizer، إلخ. | `AppContext.BaseDirectory/tools/ffmpeg.exe` ثم `PATH` |
 | `ffprobe` | قراءة مدة/ترميز/أبعاد/معدل الإطارات والبيانات الوصفية. | نفس الطريقة |
+| `7zr` (7-Zip Standalone Console 26.06) | كتابة أرشيفات 7Z (الإنشاء والتحويل) عبر الأداة المضمّنة في `tools\7zr.exe` (الملكية العامة)؛ الاستخراج/القراءة عبر SharpCompress. | `AppContext.BaseDirectory/tools/7zr.exe` ثم `PATH` |
 | `wt` (اختياري) | فتح Terminal من إجراء Actions. | `ProcessRunner.Find` |
 | `soffice` (LibreOffice) | تحويل `.doc` القديم و`.ppt`/`.odp` عندما لا يوجد Office. | مسار التثبيت القياسي ثم `PATH` |
 | Microsoft Word / PowerPoint (COM) | تحويل المستندات القديمة والعروض عندما تكون مثبتة. | `Type.GetTypeFromProgID` |
@@ -335,9 +340,10 @@ adawat/
   ```
   يقوم السكربت بـ:
   1. نشر `Adawat.App` و`Adawat.Cli` بشكل **self-contained** لكل معمارية.
-  2. نسخ `ffmpeg.exe` وترخيصه إلى `tools/`.
-  3. تشغيل `ISCC.exe` على `Adawat.iss` محليًا.
-  4. إنتاج `Adawat-Setup-<arch>.exe` وحساب SHA-256.
+  2. نسخ `ffmpeg.exe` و`ffprobe.exe` و`ffmpeg-LICENSE.txt` إلى `tools/` (و`Adawat.Core` ينسخ `7zr.exe` إلى `tools\7zr.exe` وترخيصه إلى `Licenses\7zr-LICENSE.txt` أثناء النشر).
+  3. التحقق من وجود `ffmpeg.exe` و`ffprobe.exe` و`ffmpeg-LICENSE.txt` و`7zr.exe` في `tools/`.
+  4. تشغيل `ISCC.exe` على `Adawat.iss` محليًا.
+  5. إنتاج `Adawat-Setup-<arch>.exe` وحساب SHA-256.
 
 ### 4.5 التثبيت
 
@@ -364,7 +370,8 @@ adawat/
 | `FileKind.cs` | تصنيف الملفات حسب الامتداد. | `FileKind`, `FileKinds.Ext`, `Of`, `Kinds`, `CommonKind` |
 | `FileActions.cs` | الإجراءات (Share/Bluetooth/Float/Copy/Move/Copy Path/Terminal) مع hooks. | `ShareHandler`, `FloatHandler`, `BluetoothHandler`, `ChooseFolder` |
 | `Compression.cs` | إعدادات الضغط المشتركة وضغط الصور. | `CompressTarget`, `CompressSettings`, `Compression.Images` |
-| `ArchiveOps.cs` | إنشاء/تحويل/استخراج الأرشيفات. | `Pack`, `Extract`, `Convert`, `FormatOf` |
+| `ArchiveOps.cs` | إنشاء/تحويل/استخراج أرشيفات ZIP/TAR/TGZ/7Z/ISO؛ 7Z يُكتب عبر `7zr` المضمّن وISO عبر `Iso9660` المدارة، وRAR للاستخراج/التحويل فقط دون إنشاء. | `Pack`, `Extract`, `Convert`, `FormatOf`, `Write7z` |
+| `Iso9660.cs` | كاتب/قارئ صور ISO 9660 مُدار بالكامل (قطاعات 2048 بايت، Primary + Joliet + Rock Ridge مع مناطق `CE` للأسماء الطويلة/اليونيكودية، ملفات متعددة الامتدادات، تحقق وتنظيف عند الخطأ/الإلغاء) دون أدوات خارجية. | `Iso9660.Create`, `Iso9660.Extract` |
 | `Qr.cs` | توليد QR وتصميمه وتوليد نص Wi-Fi وQR من ملف. | `QrMatrix`, `QrDesign`, `QrContent` |
 | `ProcessRunner.cs` | تشغيل الأدوات الخارجية والتقاط الخرج. | `Find`, `Require`, `Run`, `Result` |
 | `Support.cs` | تنسيق الأحجام والأوقات وتحليلها. | `Format.Bytes`, `Format.Time`, `Format.ParseTime` |
@@ -390,7 +397,7 @@ adawat/
 | `ImageEngine.cs` | قراءة/كتابة الصور عبر ImageMagick مع الحفاظ على الألوان والبيانات الوصفية والاتجاه. |
 | `ImageFormat.cs` | تعريف صيغ الصور المدعومة وقدرة الكتابة. |
 | `ImageOps.cs` | تحويل الصور، الضغط، تغيير الحجم، إزالة البيانات الوصفية، القص، الدوران، إنشاء PDF، OCR، قراءة QR. |
-| `Adjustments.cs` | محرر الصور: التعريض/السطوع/التباين/الألوان/الحدّة/الضجيج/الوينيت/الحبيبات… وتطبيقها. |
+| `Adjustments.cs` | محرر الصور: التعريض/السطوع/التباين/الألوان/الحدّة/الضجيج/الوينيت/الحبيبات… وتطبيقها، وتعتيم `ImageRedaction` بنمط مستقل لكل مربع (ضبابي بقوة أو صلب بلون). |
 | `Collage.cs` | تكوين الكولاج (شبكة/صف/عمود/مميز) بنسب قماشية متعددة. |
 | `Frames.cs` | إضافة خلفية/إطار/زوايا دائرية/تدرجات/صورة خلفية/خلفية ضبابية. |
 | `Metadata.cs` | عرض وتحرير وحذف EXIF/IPTC، وإعادة كتابة كتلة EXIF في JPEG دون إعادة ترميز الصورة. |
@@ -402,7 +409,7 @@ adawat/
 |---|---|
 | `FFmpeg.cs` | قراءة `MediaInfo` عبر ffprobe، اختيار الترميزات، تشغيل ffmpeg مع تقدم، رمزية CRF، والتقاط الإطارات. |
 | `MediaOps.cs` | تحويل الفيديو/الصوت، Mute، إزالة البيانات الوصفية، Rotate، Join، Trim، Loudness، Mono، Trim Silence. |
-| `MediaTools.cs` | أدوات الفيديو المتقدمة: Speed، Crop، Split، Save Frames، Redact، Visualizer، Channels، Bleep. |
+| `MediaTools.cs` | أدوات الفيديو المتقدمة: Speed، Crop، Split، Save Frames، Redact (نمط مستقل لكل مربع مع `RedactionGraph` و`RedactPreview` و`RedactPreviewStream`)، Visualizer، Channels، Bleep. |
 | `MediaCompression.cs` | ضغط الفيديو والصوت مع تقدير الحجم المستهدف وإعادة المحاولة عند تجاوزه. |
 
 #### `Pdf/`
@@ -483,12 +490,13 @@ adawat/
 |---|---|
 | `Catalog.cs` | تسجيل كل نافذة باسم العملية (`image-editor`, `compress`, `crop`, `trim`, `qr`…). |
 | `CompressWindow.cs` | خيارات الضغط: Preset/حجم مستهدف/نسبة/أبعاد قصوى ومعاينة الحجم المتوقع. |
-| `ImageEditorWindow.cs` | المحرر الموحد («Edit Image»): خمسة تبويبات Adjust/Annotate/Redact/Crop/Background بمعاينة لكل مرحلة، وزر Save Copy واحد يحفظ بالترتيب: تعديلات ← تعتيم ← تعليقات ← قص ← خلفية. |
-| `ImageWindows.cs` | نوافذ القص، الإطار/الخلفية، الكولاج، التعتيم، تحرير الصور، والبيانات الوصفية. |
+| `ImageEditorWindow.cs` | المحرر الموحد («Edit Image»): خمسة تبويبات Adjust/Annotate/Redact/Crop/Background بمعاينة لكل مرحلة، وزر Save Copy واحد يحفظ بالترتيب: تعديلات ← تعتيم ← تعليقات ← قص ← خلفية، مع تحكم مستقل بنمط كل صندوق تعتيم ومعاينة حية. |
+| `ImageWindows.cs` | نوافذ القص، الإطار/الخلفية، الكولاج، التعتيم (Redact Photo بنمط مستقل لكل مربع ومعاينة حية)، تحرير الصور، والبيانات الوصفية. |
+| `RedactStyle.cs` | نموذج نمط صندوق التعتيم في الواجهة (`Blur`/`Color`/`Strength`) وتحويله إلى لون WPF. |
 | `AnnotateWindow.cs` | محرر التعليقات: سهم، تمييز، نص، مستطيل، بيضاوي، رسم، Callout، مكبّر، صورة. |
-| `Editors.cs` | عناصر تحرير الصور المشتركة: `PictureStage`, `CropEditor`, `BoxEditor`. |
+| `Editors.cs` | عناصر تحرير الصور المشتركة: `PictureStage`, `CropEditor`, `BoxEditor` (مع `FillFor`/`NewTag`/`LiveChanged` لتلوين كل مربع وتحديث المعاينة الحية). |
 | `PdfWindows.cs` | تنظيم صفحات PDF ودمج عدة PDF/Videos مع الترتيب. |
-| `VideoWindows.cs` | Trim, Speed, Crop Video, Split, Frames, Redact Video مع المعاينة والخط الزمني. |
+| `VideoWindows.cs` | Trim, Speed, Crop Video, Split, Frames, Redact Video (نمط مستقل لكل مربع وقائمة تمرير للمربعات ومعاينة حية/متفلترة أثناء التشغيل) مع المعاينة والخط الزمني. |
 | `AudioWindows.cs` | Normalize, Visualizer, Channels, Bleep. |
 | `MediaKit.cs` | بنية مشتركة لنوافذ الوسائط: `MediaSession`, `Timeline`, النقل والمعاينة. |
 | `QrWindow.cs` | مصمم QR: أشكال الوحدات والعيون، التدرجات، الشعار، التحقق من قابلية القراءة، PNG/SVG. |
@@ -660,6 +668,8 @@ Adawat.exe --snapshot-wheel <convert|tools|actions> <out.png> <files…> [hovere
 
 نافذة `image-editor` («Edit Image») تجمع تبويبات Adjust وAnnotate وRedact وCrop وBackground في نافذة واحدة بزر Save Copy واحد. كل تبويب يعرض معاينة لمرحلته، ويعرض تبويب Redact تعديلات Adjust وصناديق التعتيم مع طبقة تعليقات Annotate فوقها، والحفظ ينفّذ على الصورة كاملة الحجم بالترتيب: التعديلات ← التعتيم (ويزيل EXIF/XMP/IPTC) ← التعليقات ← القص ← الخلفية، والإحداثيات نسبية (0…1) من الصورة الأصلية. تُحمَّل المعاينة على خيط خلفي بعد ظهور النافذة («Opening image…») ويُعطَّل Save Copy حتى الجهوزية كي لا تتجمد الواجهة مع الصور الكبيرة. بقيت نوافذ `edit`/`annotate`/`redact`/`crop`/`frame` مسجلة للتوافق، وتُستخدم `crop`/`frame` لعدة صور.
 
+لكل صندوق تعتيم نمط مستقل (ضبابي بقوة محددة أو صلب بلون) في محرر الصور وRedact Photo وRedact Video: تُعرض أنماط المربعات كعناصر تحكم مستقلة وتتزامن مع المربع المحدد (`RedactStyle`، `BoxEditor.FillFor`/`LiveChanged`، `UI.SegmentedSelector`، `ColorWell.Make`)، وتُحدَّث المعاينة الحية فور تغيير اللون/القوة. في الفيديو تُبنى سلسلة المرشحات نفسها للحفظ والمعاينة عبر `RedactionGraph`، ويوفّر `RedactPreviewStream` إطارات BGRA مفلترة أثناء التشغيل مع دعم الإلغاء، وتظهر لكل شريحة زمنية تسمية `Box N · Blur/Solid` مع قائمة تمرير للمربعات.
+
 ### 7.6 معرّفات العمليات
 
 | المجال | أمثلة المعرّفات |
@@ -672,7 +682,7 @@ Adawat.exe --snapshot-wheel <convert|tools|actions> <out.png> <files…> [hovere
 | الجداول | `sheet.xlsx`, `sheet.ods`, `sheet.csv`, `sheet.tsv`, `sheet.pdf`, `sheet.html` |
 | العروض | `slides.pdf`, `slides.pptx`, `slides.png`, `slides.jpg` |
 | الترجمات | `subtitle.srt`, `subtitle.vtt`, `subtitle.txt` |
-| الأرشيفات | `archive.zip`, `archive.tar`, `archive.tgz`, `archive.to-zip`, `archive.extract` |
+| الأرشيفات | `archive.zip`, `archive.tar`, `archive.tgz`, `archive.7z`, `archive.iso`, `archive.to-zip`, `archive.to-7z`, `archive.to-iso` (وأمثلة أخرى `archive.to-*`)، `archive.extract` |
 | أخرى | `text.qr`, `action.share`, `action.float`, `action.copy`, `action.move`, `action.paths`, `action.terminal` |
 
 ---
@@ -783,7 +793,8 @@ Input media
 | `ImageEngine.Load/Save` | ضمان اتجاه صحيح، ألوان، وشفافية مناسبة. |
 | `Compression.Images/Videos/Audio` | تنفيذ الضغط مع أهداف الحجم والجودة. |
 | `PdfOps.RenderPage/ReadDocument/Organize` | العمليات الأكثر تعقيدًا في PDF. |
-| `MediaOps.Encode` + `MediaTools.*` | قلب معالجة الفيديو/الصوت. |
+| `MediaOps.Encode` + `MediaTools.*` | قلب معالجة الفيديو/الصوت، بما فيه تعتيم الفيديو بنمط مستقل لكل مربع (`RedactionGraph`) ومعاينته الحية (`RedactPreview`/`RedactPreviewStream`). |
+| `ArchiveOps` + `Iso9660` | إنشاء/تحويل/استخراج ZIP/TAR/TGZ عبر SharpCompress و7Z عبر `7zr` المضمّن وISO عبر الكاتب/القارئ المُدار `Iso9660`؛ RAR للاستخراج/التحويل فقط. |
 | `Docx.Read/Write` | أهم محول مستندات، ويدعم RTL. |
 | `QrMatrix.Encode` + `QrDesign.Svg/PngBytes` | توليد QR قابل للقراءة بتصميم مخصص. |
 
@@ -820,6 +831,8 @@ Input media
 - **شبكة الحاجب:** نافذة **Network Programs** ترتّب البرامج حسب الاستهلاك اللحظي (مجموع ↓+↑ من NetworkProcessMonitor.AllPrograms()) وتعرض ↓/↑ لكل صف وتُحدَّث كل ثانيتين؛ المصدر الافتراضي TCP ESTATS (IPv4/IPv6 غير المرتفع) فيغطي TCP فقط، ويظهر UDP ضمن إجمالي المحوّل واتصالات البرنامج دون معدل لكل برنامج.
 - **الوضع المتقدم (ETW):** مفتاح **Advanced mode** في شريط إدارة نافذة Network Programs يشغّل اختيارياً جلسة ETW مرتفعة على `Microsoft-Windows-Kernel-Network` (IPv4+IPv6، TCP+UDP) عبر `NetworkEtwSession`/`NetworkEtwRollingWindow` في Core و`NetworkEtwClient` في App (محلياً إن كان Adawat مرتفعاً أو عبر أنبوب المساعد المرتفع بأفعال `network-advanced-start`/`network-advanced-stop`/`network-rates`)، وتُحوَّل العدّادات التراكمية إلى معدلات/ثانية بنافذة متدحرجة نحو 1s وتُعرض شريحة TCP only/All traffic ووسم في لوحة الشريط ومصدر المعدل في التلميحات؛ عند الإيقاف أو فشل المساعد أو تقادم العينات (>3s) يعود `NetworkProcessMonitor` تلقائياً إلى TCP ESTATS.
 - **أوضاع الحجب الاتجاهية:** لكل برنامج في نافذة **Network Programs** منتقي Allowed / Block outbound / Block inbound / Block both؛ تُشتق الحالة من وجود قاعدة Adawat الصادرة والواردة (FirewallManager.DeriveModes → BlockMode)، ويضيف الفعل block-out/block-in/block الاتجاه المطلوب ويحذف المعاكس، والإيقاف العام يشملها؛ وضعا outbound/both يعيدان ضبط اتصالات IPv4 TCP القائمة. Windows Firewall لا يتيح «حجب الرفع فقط» أو «حجب التنزيل فقط».
+- **الأرشيفات:** `ArchiveOps.FormatOf` يميّز `zip`/`tar`/`tgz`/`7z`/`iso` (وغيرها للاستخراج)؛ إنشاء 7Z يستدعي `tools\7zr.exe` عبر قائمة مسارات UTF-8 مؤقتة (`a -t7z -y -scsUTF-8 -bsp0 -bso0`) ويحذف الناتج عند الفشل، وإنشاء/استخراج ISO يتم بالكامل داخل `Iso9660` (Primary + Joliet + Rock Ridge مع مناطق `CE`، واختيار Rock Ridge عند وجود `SP` في الجذر وإلا Joliet) دون حزم أو أدوات خارجية؛ RAR لا يُنشأ.
+- **تعتيم الوسائط:** لكل صندوق في الصور (`ImageRedaction.Box`) والفيديو (`VideoRedaction`) حقول اختيارية `Blur`/`Color`/`BlurStrength`، ويرجع التطبيق للافتراضي عند غيابها؛ وفي الفيديو يُستخدم `RedactionGraph` نفسه للحفظ والمعاينة حفاظاً على تطابق النتيجة.
 - **لوحة شريط المهام وبطاقات Network Programs:** أُزيل عنوان NETWORK MONITOR ومؤشر LIVE واستُبدل بأيقونة قفل حالة الحاجب (`\uE72E`) التي تفتح Network Programs وتُلوَّن وتُوصَف من `FirewallStatusCache` (قراءة خارج خيط الواجهة كل ثانيتين + تحديث فوري بعد تسخين المساعد/تطبيق الجدار/فشل الوضع المتقدم/تحديث البرامج)، مع تمركز اسم المحوّل؛ وأُزيل زر Network Programs من Network Usage؛ وصارت بطاقات Network Programs مدمجة (اسم وشارات و↓/↑ ومنتقي FIREWALL وزر `⋯`) وتعرض المسار والعدادات ونقاط النهاية (حتى 8) مع Open file location في قائمة سياق بالنقر الأيمن أو `⋯`. `NetworkProcessMonitor` ينشر `PublishedState` ثابتاً بلا قفل لقراءات UI، و`NetworkProgramsWindow` يفصل `StateSignature` عن `RowSetSignature` ويعيد البناء عند تغير الحالة فقط ويكافئ تغير البرامج والترتيب موضعياً دون إتلاف المنتقيات، فلا تتجمد الواجهة أثناء التحديث المتكرر. وأُزيل `Open Network details` من لوحة شريط المهام وبقيت بطاقات TOP PROGRAMS الثلاث ثابتة الحجم والظهور بأماكن فارغة شبه شفافة عند غياب البرامج. وفي قائمة Tools أُزيلت Translate Screen وأُضيفت Launcher وClipboard وNotepad وDocuments وSpell Check وRecord Screen وMake QR (وأُزيلت Extract Text وColor Picker وScreenshot وScan QR وBluetooth Transfer والفاصل الأبيض)، والقوائم الفرعية تُفتح بجانب القائمة الأصلية وتنقلب يسارًا تلقائيًا عند عدم وجود مساحة. وفي بطاقات Network Programs أُزيل خيار Properties من قائمة السياق وبقي Open file location، وانتقلت ↓/↑ إلى عمود متمركز في وسط البطاقة بعد الاسم؛ وتستخدم قراءة كل البرامج المتصلة نفس لقطة `NetworkProcessMonitor` المنشورة بلا قفل ونفس وتيرة التحديث المستخدمة لأعلى ثلاثة في الـ tray.
 
 ---
@@ -843,7 +856,7 @@ graph LR
     CORE --> DOCS[HtmlAgilityPack / Markdig / SharpCompress]
     CORE --> QR[QRCoder / ZXing.Net]
     CORE --> WV[WebView2]
-    CORE --> PROC[ffmpeg / ffprobe / soffice]
+    CORE --> PROC[ffmpeg / ffprobe / 7zr / soffice]
     CORE --> WINRT[Windows OCR / WinRT]
     APP --> NOTIFY[H.NotifyIcon]
     APP --> SHELL[Win32 / COM / Shell]
@@ -995,8 +1008,9 @@ fetch-ffmpeg.ps1
   → تنزيل ffmpeg المثبّت إلى build/ffmpeg/win-{x64,arm64}
 
 build-installer.ps1
-  → dotnet publish (App + Cli) لكل معمارية
-  → نسخ ffmpeg + license
+  → جلب ffmpeg المثبّت عند الحاجة
+  → dotnet publish (App + Cli) لكل معمارية (ينسخ Adawat.Core كلاً من 7zr.exe إلى tools\ و7zr-LICENSE.txt إلى Licenses\)
+  → نسخ ffmpeg + license والتحقق من ffmpeg/ffprobe/ffmpeg-LICENSE/7zr
   → ISCC.exe /DArch /DAppVersion /DSource
   → Adawat-Setup-{arm64,x64}.exe
   → SHA-256
@@ -1020,7 +1034,9 @@ build-installer.ps1
 | الملاحظة | الأثر |
 |---|---|
 | الاعتماد على WPF داخل Core | مقصود بعد تثبيت النطاق على Windows؛ لا توجد خطة لإعادة استخدام Core على منصة أخرى. |
-| `ffmpeg` غير مضمّن في المستودع | يجب تشغيل `fetch-ffmpeg.ps1` أو تثبيته على PATH، وإلا تفشل أدوات الوسائط. |
+| `ffmpeg` غير مضمّن في المستودع | يجب تشغيل `fetch-ffmpeg.ps1` (أو بناؤه مع وجود النسخة في `windows/build/ffmpeg`) أو تثبيته على PATH، وإلا تفشل أدوات الوسائط. `7zr.exe` و`7zr-LICENSE.txt` مضمّنان في `windows/tools` ويُنسخان تلقائياً. |
+| إنشاء أرشيفات RAR غير مدعوم | RAR يُستخرج ويُحوَّل إلى صيغة أخرى فقط؛ لا تتوفر عملية إنشاء RAR. |
+| ISO 9660 مُدار داخلياً | الكاتب يُنتج Primary + Joliet + Rock Ridge مع مناطق `CE` للأسماء الطويلة؛ بعض أدوات الطرف الثالث (مثل libarchive/`bsdtar` 3.5.2) لا تحل أسماء سجلات `CE` وتستخدم أسماء Primary، بينما قارئ Adawat يقرأها صحيحة. |
 | العروض التقديمية تحتاج Office أو LibreOffice | بدون أحدهما لا تظهر خيارات تحويل PPT/ODP. |
 | PDF إلى PowerPoint يعتمد على Open XML يدوي | قد لا يدعم التخطيطات أو النصوص القابلة للتحرير (كل شريحة صورة). |
 | WebView2 مطلوب لطباعة HTML→PDF | يُنزَّل ويثبَّت تلقائياً عند غيابه إن توفر الإنترنت؛ وبدونه لا تعمل طباعة PDF. |

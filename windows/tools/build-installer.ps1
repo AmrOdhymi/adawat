@@ -66,7 +66,7 @@ try {
             $target = if ($file -eq 'LICENSE.txt') { 'ffmpeg-LICENSE.txt' } else { $file }
             Copy-Item "build/ffmpeg/$rid/$file" "$out/tools/$target" -Force
         }
-        foreach ($required in 'ffmpeg.exe', 'ffprobe.exe', 'ffmpeg-LICENSE.txt') {
+        foreach ($required in 'ffmpeg.exe', 'ffprobe.exe', 'ffmpeg-LICENSE.txt', '7zr.exe') {
             if (-not (Test-Path "$out/tools/$required")) { throw "Published tools/$required is missing for $architecture." }
         }
 
