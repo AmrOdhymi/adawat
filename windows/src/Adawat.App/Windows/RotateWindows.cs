@@ -12,7 +12,12 @@ namespace Adawat.App.Windows;
 internal sealed class RotatePreview
 {
     private readonly Grid _stage = new() { ClipToBounds = true };
-    private readonly Grid _host = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    // RenderTransformOrigin rotates and flips around the host's own centre, so the picture stays in the frame.
+    private readonly Grid _host = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+        RenderTransformOrigin = new Point(0.5, 0.5),
+    };
     private double _sourceWidth = 16, _sourceHeight = 9, _angle;
     private bool _flipHorizontal, _flipVertical;
 
@@ -67,9 +72,7 @@ internal sealed class RotatePreview
         var m12 = shrink * sin * fx;
         var m21 = -shrink * sin * fy;
         var m22 = shrink * cos * fy;
-        var cx = width / 2;
-        var cy = height / 2;
-        _host.RenderTransform = new MatrixTransform(m11, m12, m21, m22, cx - cx * m11 - cy * m21, cy - cx * m12 - cy * m22);
+        _host.RenderTransform = new MatrixTransform(m11, m12, m21, m22, 0, 0);
     }
 }
 
